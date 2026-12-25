@@ -1,21 +1,71 @@
-import React from 'react'
-import { Link } from 'react-router-dom'
+import { useState } from 'react';
+import { Link, NavLink } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext';
+import { dashboardPath } from '../context/authPaths';
+import Icon from './ui/Icon';
+import Logo from './layout/Logo';
+
+const LINK = 'rounded px-2 py-2 font-medium text-white/85 hover:text-white focus-visible:outline-white';
+const CTA = 'rounded-lg border-2 border-white px-4 py-2 text-center font-semibold transition-colors focus-visible:outline-white';
+const SOLID = `${CTA} bg-white text-primary hover:bg-primary-light`;
+const OUTLINE = `${CTA} text-white hover:bg-white/10`;
+
+const navLinkClass = ({ isActive }) => `${LINK} ${isActive ? 'text-white underline underline-offset-8' : ''}`;
 
 export default function Header() {
+  const { user, logout } = useAuth();
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
   return (
-    <header className="w-full py-5 px-6 md:px-12 flex items-center justify-between bg-gradient-to-r from-[#6b00b3] to-black shadow-sm sticky top-0 z-50">
-      <Link to="/" className="flex items-center gap-2">
-        <div className="w-8 h-8 bg-white rounded-lg flex items-center justify-center">
-          <span className="text-[#6b00b3] text-xl font-bold">N</span>
-        </div>
-        <span className="font-bold text-3xl md:text-4xl text-white">NexLern</span>
-      </Link>
-      <nav className="flex items-center gap-3 md:gap-4">
-        <a href="#features" className="text-base font-medium text-white/85 hover:text-white transition-colors hidden md:inline">Features</a>
-        <a href="#pricing" className="text-base font-medium text-white/85 hover:text-white transition-colors hidden lg:inline">Pricing</a>
-        <Link to="/student/register" className="px-4 md:px-5 py-2.5 text-sm md:text-base font-semibold border-2 border-white text-white rounded-lg hover:bg-white hover:text-[#6b00b3] transition-all duration-200">Sign Up</Link>
-        <Link to="/student/login" className="px-4 md:px-5 py-2.5 text-sm md:text-base font-semibold bg-white text-[#6b00b3] rounded-lg hover:bg-white/90 hover:shadow-lg transition-all duration-200">Sign In</Link>
-      </nav>
+    <header className="sticky top-0 z-30 bg-gradient-to-r from-primary to-black shadow-sm">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between px-4 py-3 sm:px-6">
+        <Logo />
+        <button
+          type="button"
+          onClick={() => setIsMenuOpen((open) => !open)}
+          aria-expanded={isMenuOpen}
+          aria-controls="site-menu"
+          aria-label="Menu"
+          className="rounded p-1 text-white focus-visible:outline-white md:hidden"
+        >
+          <Icon name={isMenuOpen ? 'close' : 'menu'} className="h-6 w-6" />
+        </button>
+        <nav
+          id="site-menu"
+          aria-label="Main"
+          onClick={() => setIsMenuOpen(false)}
+          className={`${isMenuOpen ? 'flex' : 'hidden'} w-full flex-col gap-3 pb-2 pt-4 md:flex md:w-auto md:flex-row md:items-center md:p-0`}
+        >
+          <NavLink to="/courses" className={navLinkClass}>
+            Courses
+          </NavLink>
+          <NavLink to="/about" className={navLinkClass}>
+            About
+          </NavLink>
+          {user ? (
+            <>
+              <button type="button" onClick={logout} className={`${LINK} text-left`}>
+                Log out
+              </button>
+              <Link to={dashboardPath(user.role)} className={SOLID}>
+                Dashboard
+              </Link>
+            </>
+          ) : (
+            <>
+              <NavLink to="/instructor/login" className={navLinkClass}>
+                For instructors
+              </NavLink>
+              <Link to="/student/register" className={OUTLINE}>
+                Sign up
+              </Link>
+              <Link to="/student/login" className={SOLID}>
+                Log in
+              </Link>
+            </>
+          )}
+        </nav>
+      </div>
     </header>
-  )
+  );
 }
