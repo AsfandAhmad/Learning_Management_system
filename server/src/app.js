@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import morgan from "morgan";
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import authRoutes from "./routes/auth.routes.js";
@@ -35,54 +36,38 @@ const allowedOrigins = [
     : [])
 ];
 
-const isAllowedOrigin = (origin) => {
+const isAllowedOrigin = (origin, host) => {
   if (!origin) return true; // Allow server-to-server and tools without Origin header
   if (allowedOrigins.includes(origin)) return true;
 
   try {
-    const hostname = new URL(origin).hostname;
-    return hostname.endsWith('.vercel.app');
+    const url = new URL(origin);
+    // Browsers also send Origin on same-origin writes, when this server hosts the client.
+    return url.host === host || url.hostname.endsWith('.vercel.app');
   } catch {
     return false;
   }
 };
 
 // Middleware
-app.use(cors({
-  origin: (origin, callback) => {
-    if (isAllowedOrigin(origin)) {
-      return callback(null, true);
-    }
-    return callback(new Error('Not allowed by CORS'));
-  },
-  credentials: true
+app.use(cors((req, callback) => {
+  if (isAllowedOrigin(req.headers.origin, req.headers.host)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+  callback(Object.assign(new Error('Not allowed by CORS'), { status: 403 }));
 }));
-// Parse JSON bodies
-app.use(express.json());
-// Also accept URL-encoded bodies (forms) to avoid JSON parse errors when clients
-// submit `application/x-www-form-urlencoded` payloads.
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(morgan("dev"));
-app.use(express.static('public'));
 
-// Serve static files from uploads directory
-const uploadsPath = path.join(__dirname, '../../uploads');
-app.use('/uploads', express.static(uploadsPath));
+app.use("/uploads", fileRoutes);
+app.use("/api/uploads", fileRoutes);
 
 app.get("/api/health", (_, res) => res.json({ ok: true }));
-
-// Debug middleware - log all requests
-app.use((req, res, next) => {
-    console.log(`📍 ${req.method} ${req.path}`);
-    console.log('   Params:', req.params);
-    console.log('   User:', req.user ? `${req.user.teacherId || req.user.studentId || 'unknown'}` : 'none');
-    next();
-});
 
 // JSON parse error handler (body-parser/express.json throws SyntaxError on bad JSON)
 app.use((err, req, res, next) => {
   if (err && err instanceof SyntaxError && err.status === 400 && 'body' in err) {
-    console.error('Invalid JSON payload received:', err.message);
     return res.status(400).json({ message: 'Invalid JSON payload' });
   }
   next(err);
@@ -118,14 +103,20 @@ app.use("/api/questions", questionRoutes);
 // Activity Log routes
 app.use("/api/activities", activitylogRoutes);
 
-// File routes
-app.use("/api", fileRoutes);
-
 // Enrollment routes
 app.use("/api/enrollments", enrollmentRoutes);
 
 // Progress and Analytics routes
 app.use("/api/progress", progressRoutes);
+
+app.use("/api", notFound);
+
+// Serve the built React app, if present, with a fallback for client-side routes
+const clientDist = path.join(__dirname, "../../client/dist");
+if (fs.existsSync(path.join(clientDist, "index.html"))) {
+  app.use(express.static(clientDist));
+  app.get("*", (req, res) => res.sendFile(path.join(clientDist, "index.html")));
+}
 
 // Error handling
 app.use(notFound);
