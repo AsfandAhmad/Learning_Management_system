@@ -9,26 +9,24 @@ import {
     getLessonActivityHistory,
     getClassActivity
 } from "../controllers/activitylog.controller.js";
-import { isAuth } from "../middleware/auth.js";
+import { isAdmin, isAuth, isInstructor, isStudent } from "../middleware/auth.js";
 
 const router = express.Router();
 
 // Student routes
-router.get("/student/activities", isAuth, getStudentActivities);
-router.get("/student/activity-summary", isAuth, getActivitySummary);
+router.get("/student/activities", isAuth, isStudent, getStudentActivities);
+router.get("/student/activity-summary", isAuth, isStudent, getActivitySummary);
+router.post("/courses/:courseId/activities/log", isAuth, isStudent, logActivity);
 
-// Course activity routes
+// Enrolled students (own rows), the course owner and admins
 router.get("/courses/:courseId/activities", isAuth, getCourseActivities);
 router.get("/courses/:courseId/activities/stats", isAuth, getCourseActivityStats);
-router.post("/courses/:courseId/activities/log", isAuth, logActivity);
-
-// Lesson activity history
 router.get("/courses/:courseId/lessons/:lessonId/activity-history", isAuth, getLessonActivityHistory);
 
-// Teacher class activity view
-router.get("/courses/:courseId/class-activity", isAuth, getClassActivity);
+// Teacher routes
+router.get("/courses/:courseId/class-activity", isAuth, isInstructor, getClassActivity);
 
-// Admin delete activity
-router.delete("/:logId", isAuth, deleteActivity);
+// Admin routes
+router.delete("/:logId", isAuth, isAdmin, deleteActivity);
 
 export default router;

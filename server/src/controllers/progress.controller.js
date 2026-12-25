@@ -1,64 +1,44 @@
 import { pool } from "../config/db.js";
+import { httpError, parseId, requireCourseOwner, toNumbers } from "../utils/assessment.js";
 
-// GET student's overall course progress
+// Rounded down like Enrollment.ProgressPercentage, so 100 always means finished.
+const percentage = (part, total) => (total > 0 ? Math.floor((part * 100) / total) : 0);
+
+// GET student's progress through a course, section by section
 export async function getCourseProgress(req, res, next) {
     try {
-        const { courseId } = req.params;
-        const studentId = req.user.studentId;
+        const courseId = parseId(req.params.courseId, "course id");
+        const { studentId } = req.user;
 
-        // Get enrollment info
-        const [enrollment] = await pool.query(
-            `SELECT EnrollmentID, ProgressPercentage, Status FROM Enrollment 
+        const [enrollments] = await pool.query(
+            `SELECT EnrollmentID, ProgressPercentage, Status FROM Enrollment
              WHERE StudentID = ? AND CourseID = ?`,
             [studentId, courseId]
         );
+        if (!enrollments.length) throw httpError(404, "Not enrolled in this course");
 
-        if (!enrollment.length) {
-            return res.status(404).json({ message: "Not enrolled in this course" });
-        }
-
-        // Get course sections
-        const [sections] = await pool.query(
-            "SELECT SectionID, Title FROM Section WHERE CourseID = ? ORDER BY PositionOrder",
-            [courseId]
+        const [rows] = await pool.query(
+            `SELECT s.SectionID, s.Title,
+                    COUNT(l.LessonID) AS totalLessons,
+                    COUNT(lp.LessonID) AS completedLessons
+             FROM Section s
+             LEFT JOIN Lesson l ON l.SectionID = s.SectionID
+             LEFT JOIN LessonProgress lp ON lp.LessonID = l.LessonID AND lp.StudentID = ? AND lp.Completed = TRUE
+             WHERE s.CourseID = ?
+             GROUP BY s.SectionID
+             ORDER BY s.PositionOrder, s.SectionID`,
+            [studentId, courseId]
         );
-
-        // Get progress for each section
-        for (let section of sections) {
-            const [lessons] = await pool.query(
-                `SELECT LessonID FROM Lesson WHERE SectionID = ?`,
-                [section.SectionID]
-            );
-
-            let completedLessons = 0;
-            for (let lesson of lessons) {
-                const [progress] = await pool.query(
-                    "SELECT Completed FROM LessonProgress WHERE StudentID = ? AND LessonID = ?",
-                    [studentId, lesson.LessonID]
-                );
-                if (progress.length && progress[0].Completed) {
-                    completedLessons++;
-                }
-            }
-
-            section.totalLessons = lessons.length;
-            section.completedLessons = completedLessons;
-            section.sectionProgress = lessons.length > 0 ? Math.round((completedLessons / lessons.length) * 100) : 0;
-        }
-
-        // Calculate overall progress
-        let totalLessons = 0;
-        let totalCompleted = 0;
-        sections.forEach(section => {
-            totalLessons += section.totalLessons;
-            totalCompleted += section.completedLessons;
-        });
-
-        const overallProgress = totalLessons > 0 ? Math.round((totalCompleted / totalLessons) * 100) : 0;
+        const sections = rows.map((section) => ({
+            ...section,
+            sectionProgress: percentage(section.completedLessons, section.totalLessons)
+        }));
+        const totalLessons = sections.reduce((sum, section) => sum + section.totalLessons, 0);
+        const totalCompleted = sections.reduce((sum, section) => sum + section.completedLessons, 0);
 
         res.json({
-            enrollment: enrollment[0],
-            overallProgress,
+            enrollment: enrollments[0],
+            overallProgress: percentage(totalCompleted, totalLessons),
             sections,
             totalLessons,
             totalCompleted
@@ -66,105 +46,133 @@ export async function getCourseProgress(req, res, next) {
     } catch (e) { next(e); }
 }
 
+async function getLearningStreak(studentId) {
+    // The stored count is only refreshed on activity, so it has lapsed once a full day was missed.
+    const [[student]] = await pool.query(
+        `SELECT COALESCE(StreakCount, 0) AS storedStreak,
+                IF(LastActiveDate >= CURDATE() - INTERVAL 1 DAY, COALESCE(StreakCount, 0), 0) AS currentStreak
+         FROM Student WHERE StudentID = ?`,
+        [studentId]
+    );
+    // Consecutive days share the same value of (date - row number).
+    const [[activity]] = await pool.query(
+        `SELECT COALESCE(MAX(days), 0) AS longestRun
+         FROM (
+             SELECT COUNT(*) AS days
+             FROM (
+                 SELECT ActivityDate - INTERVAL ROW_NUMBER() OVER (ORDER BY ActivityDate) DAY AS runKey
+                 FROM (
+                     SELECT DISTINCT ActivityDate FROM ActivityLog
+                     WHERE StudentID = ? AND ActivityDate IS NOT NULL
+                 ) activeDays
+             ) numberedDays
+             GROUP BY runKey
+         ) runs`,
+        [studentId]
+    );
+    return {
+        currentStreak: student?.currentStreak ?? 0,
+        longestStreak: Math.max(student?.storedStreak ?? 0, activity.longestRun)
+    };
+}
+
 // GET student analytics
 export async function getStudentAnalytics(req, res, next) {
     try {
-        const studentId = req.user.studentId;
+        const { studentId } = req.user;
 
-        // Get enrollments and progress
-        const [enrollments] = await pool.query(
-            `SELECT c.CourseID, c.Title, e.ProgressPercentage, e.Status, e.EnrollDate, e.CompletionDate
-             FROM Enrollment e
-             JOIN Course c ON e.CourseID = c.CourseID
-             WHERE e.StudentID = ?
-             ORDER BY e.EnrollDate DESC`,
-            [studentId]
-        );
-
-        // Get time spent on lessons
-        const [timeStats] = await pool.query(
-            `SELECT SUM(lp.TimeSpent) as TotalTimeSpent, COUNT(DISTINCT lp.LessonID) as LessonsCompleted
-             FROM LessonProgress lp
-             WHERE lp.StudentID = ? AND lp.Completed = TRUE`,
-            [studentId]
-        );
-
-        // Get quiz performance
-        const [quizStats] = await pool.query(
-            `SELECT AVG(qa.Score) as AverageScore, COUNT(qa.AttemptID) as QuizzesTaken
-             FROM QuizAttempt qa
-             JOIN Quiz q ON qa.QuizID = q.QuizID
-             WHERE qa.StudentID = ?`,
-            [studentId]
-        );
-
-        // Get assignment statistics
-        const [assignmentStats] = await pool.query(
-            `SELECT COUNT(DISTINCT sub.SubmissionID) as SubmissionsGraded,
-                    AVG(sub.MarksObtained) as AverageMarks,
-                    COUNT(DISTINCT sub.AssignmentID) as AssignmentsSubmitted
-             FROM AssignmentSubmission sub
-             WHERE sub.StudentID = ? AND sub.MarksObtained IS NOT NULL`,
-            [studentId]
-        );
+        const [[enrollments], [timeStats], [quizStats], [assignmentStats], learningStreak] = await Promise.all([
+            pool.query(
+                `SELECT c.CourseID, c.Title, e.ProgressPercentage, e.Status, e.EnrollDate, e.CompletionDate
+                 FROM Enrollment e
+                 JOIN Course c ON e.CourseID = c.CourseID
+                 WHERE e.StudentID = ?
+                 ORDER BY e.EnrollDate DESC, e.EnrollmentID DESC`,
+                [studentId]
+            ),
+            pool.query(
+                `SELECT COALESCE(SUM(TimeSpent), 0) AS TotalTimeSpent,
+                        COUNT(CASE WHEN Completed THEN 1 END) AS LessonsCompleted
+                 FROM LessonProgress
+                 WHERE StudentID = ?`,
+                [studentId]
+            ),
+            pool.query(
+                `SELECT AVG(qa.Score) AS AverageScore,
+                        AVG(qa.Score / marks.Total) * 100 AS AveragePercentage,
+                        COUNT(*) AS QuizzesTaken
+                 FROM QuizAttempt qa
+                 LEFT JOIN (
+                     SELECT qq.QuizID, NULLIF(SUM(COALESCE(q.Marks, 1)), 0) AS Total
+                     FROM QuizQuestions qq
+                     JOIN Question q ON q.QuestionID = qq.QuestionID
+                     WHERE qq.QuizID IN (SELECT QuizID FROM QuizAttempt WHERE StudentID = ?)
+                     GROUP BY qq.QuizID
+                 ) marks ON marks.QuizID = qa.QuizID
+                 WHERE qa.StudentID = ?`,
+                [studentId, studentId]
+            ),
+            pool.query(
+                `SELECT COUNT(sub.MarksObtained) AS SubmissionsGraded,
+                        AVG(sub.MarksObtained) AS AverageMarks,
+                        AVG(sub.MarksObtained / NULLIF(a.MaxMarks, 0)) * 100 AS AveragePercentage,
+                        COUNT(DISTINCT sub.AssignmentID) AS AssignmentsSubmitted
+                 FROM AssignmentSubmission sub
+                 JOIN Assignment a ON a.AssignmentID = sub.AssignmentID
+                 WHERE sub.StudentID = ?`,
+                [studentId]
+            ),
+            getLearningStreak(studentId)
+        ]);
 
         res.json({
             enrollments,
-            timeStats: timeStats[0],
-            quizStats: quizStats[0],
-            assignmentStats: assignmentStats[0],
-            learningStreak: {
-                currentStreak: 0, // TODO: Calculate from activity log
-                longestStreak: 0
-            }
+            timeStats: toNumbers(timeStats[0], ["TotalTimeSpent"]),
+            quizStats: toNumbers(quizStats[0], ["AverageScore", "AveragePercentage"]),
+            assignmentStats: toNumbers(assignmentStats[0], ["AverageMarks", "AveragePercentage"]),
+            learningStreak
         });
     } catch (e) { next(e); }
 }
 
-// GET course enrollment progress (instructor view)
+// GET progress of everyone enrolled in a course (course owner)
 export async function getCourseEnrollmentProgress(req, res, next) {
     try {
-        const { courseId } = req.params;
-        const teacherId = req.user.teacherId;
+        const courseId = parseId(req.params.courseId, "course id");
+        await requireCourseOwner(req.user, courseId);
 
-        // Verify course belongs to teacher
-        const [course] = await pool.query(
-            "SELECT TeacherID FROM Course WHERE CourseID = ?",
-            [courseId]
-        );
-
-        if (!course.length || course[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        // Get all students enrolled
         const [enrollments] = await pool.query(
-            `SELECT e.EnrollmentID, e.StudentID, s.FullName, s.Email, 
-                    e.ProgressPercentage, e.Status, e.EnrollDate,
-                    COUNT(DISTINCT lp.LessonID) as LessonsCompleted
+            `SELECT e.EnrollmentID, e.StudentID, s.FullName, s.Email,
+                    e.ProgressPercentage, e.Status, e.EnrollDate, e.CompletionDate, e.CertificateIssued,
+                    COALESCE(done.LessonsCompleted, 0) AS LessonsCompleted
              FROM Enrollment e
              JOIN Student s ON e.StudentID = s.StudentID
-             LEFT JOIN LessonProgress lp ON e.StudentID = lp.StudentID AND lp.Completed = TRUE
+             LEFT JOIN (
+                 SELECT lp.StudentID, COUNT(*) AS LessonsCompleted
+                 FROM LessonProgress lp
+                 JOIN Lesson l ON l.LessonID = lp.LessonID
+                 JOIN Section sec ON sec.SectionID = l.SectionID
+                 WHERE sec.CourseID = ? AND lp.Completed = TRUE
+                 GROUP BY lp.StudentID
+             ) done ON done.StudentID = e.StudentID
              WHERE e.CourseID = ?
-             GROUP BY e.EnrollmentID
-             ORDER BY e.ProgressPercentage DESC`,
-            [courseId]
+             ORDER BY e.ProgressPercentage DESC, s.FullName`,
+            [courseId, courseId]
         );
-
-        // Calculate course completion stats
         const [stats] = await pool.query(
-            `SELECT 
-                AVG(e.ProgressPercentage) as AverageProgress,
-                COUNT(CASE WHEN e.Status = 'Completed' THEN 1 END) as CompletedStudents,
-                COUNT(CASE WHEN e.Status = 'Active' THEN 1 END) as ActiveStudents,
-                COUNT(e.EnrollmentID) as TotalStudents
-             FROM Enrollment e
-             WHERE e.CourseID = ?`,
-            [courseId]
+            `SELECT AVG(ProgressPercentage) AS AverageProgress,
+                    COUNT(CASE WHEN Status = 'Completed' THEN 1 END) AS CompletedStudents,
+                    COUNT(CASE WHEN Status = 'Active' THEN 1 END) AS ActiveStudents,
+                    COUNT(*) AS TotalStudents,
+                    (SELECT COUNT(*) FROM Lesson l JOIN Section sec ON sec.SectionID = l.SectionID
+                     WHERE sec.CourseID = ?) AS TotalLessons
+             FROM Enrollment
+             WHERE CourseID = ?`,
+            [courseId, courseId]
         );
 
         res.json({
-            courseStats: stats[0],
+            courseStats: toNumbers(stats[0], ["AverageProgress"]),
             enrollments
         });
     } catch (e) { next(e); }
@@ -173,45 +181,45 @@ export async function getCourseEnrollmentProgress(req, res, next) {
 // GET instructor analytics dashboard
 export async function getInstructorAnalytics(req, res, next) {
     try {
-        const teacherId = req.user.teacherId;
+        const { teacherId } = req.user;
 
-        // Get course statistics
         const [courses] = await pool.query(
             `SELECT c.CourseID, c.Title, c.Status,
-                    COUNT(e.EnrollmentID) as TotalEnrollments,
-                    AVG(e.ProgressPercentage) as AverageProgress,
-                    COUNT(CASE WHEN e.Status = 'Completed' THEN 1 END) as CompletedStudents
+                    COUNT(e.EnrollmentID) AS TotalEnrollments,
+                    AVG(e.ProgressPercentage) AS AverageProgress,
+                    COUNT(CASE WHEN e.Status = 'Completed' THEN 1 END) AS CompletedStudents
              FROM Course c
              LEFT JOIN Enrollment e ON c.CourseID = e.CourseID
              WHERE c.TeacherID = ?
              GROUP BY c.CourseID
-             ORDER BY c.CreatedAt DESC`,
+             ORDER BY c.CreatedAt DESC, c.CourseID DESC`,
             [teacherId]
         );
-
-        // Get overall statistics
         const [overallStats] = await pool.query(
-            `SELECT 
-                COUNT(DISTINCT c.CourseID) as TotalCourses,
-                SUM(CASE WHEN c.Status = 'Published' THEN 1 ELSE 0 END) as PublishedCourses,
-                COUNT(DISTINCT e.StudentID) as TotalStudents,
-                AVG(e.ProgressPercentage) as AverageStudentProgress
-             FROM Course c
-             LEFT JOIN Enrollment e ON c.CourseID = e.CourseID
-             WHERE c.TeacherID = ?`,
-            [teacherId]
+            `SELECT courseStats.*, studentStats.*,
+                    (SELECT COUNT(*) FROM Lesson l
+                     JOIN Section s ON s.SectionID = l.SectionID
+                     JOIN Course c ON c.CourseID = s.CourseID
+                     WHERE c.TeacherID = ?) AS TotalLessons,
+                    (SELECT COUNT(*) FROM Quiz q
+                     JOIN Course c ON c.CourseID = q.CourseID
+                     WHERE c.TeacherID = ?) AS TotalQuizzes
+             FROM (
+                 SELECT COUNT(*) AS TotalCourses, COUNT(CASE WHEN Status = 'Published' THEN 1 END) AS PublishedCourses
+                 FROM Course WHERE TeacherID = ?
+             ) courseStats
+             CROSS JOIN (
+                 SELECT COUNT(DISTINCT e.StudentID) AS TotalStudents, AVG(e.ProgressPercentage) AS AverageStudentProgress
+                 FROM Enrollment e
+                 JOIN Course c ON c.CourseID = e.CourseID
+                 WHERE c.TeacherID = ?
+             ) studentStats`,
+            [teacherId, teacherId, teacherId, teacherId]
         );
 
         res.json({
-            courses,
-            overallStats: overallStats[0]
+            courses: courses.map((course) => toNumbers(course, ["AverageProgress"])),
+            overallStats: toNumbers(overallStats[0], ["AverageStudentProgress"])
         });
     } catch (e) { next(e); }
 }
-
-export default {
-    getCourseProgress,
-    getStudentAnalytics,
-    getCourseEnrollmentProgress,
-    getInstructorAnalytics
-};
