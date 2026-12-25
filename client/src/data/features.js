@@ -1,20 +1,33 @@
+/** `icon` is an Icon name. List only what the app really does. */
 export const features = [
   {
-    title: 'Online Support Agent',
-    description: 'Get instant help from our AI-powered support agent available 24/7 to assist you.',
-    gradient: 'from-blue-500 to-blue-600',
-    image: 'https://res.cloudinary.com/dlkt7gfbc/image/upload/v1763397124/Screenshot_2025-11-17_at_21.30.43_ixsan8.png'
+    title: 'Video, reading and file lessons',
+    description: 'Courses are split into sections of lessons, with videos, text and documents to download.',
+    icon: 'video',
   },
   {
-    title: 'Quiz',
-    description: 'Module specific quizzes to test your understanding and track progress.',
-    gradient: 'from-blue-600 to-blue-700',
-    image: 'https://res.cloudinary.com/dlkt7gfbc/image/upload/v1763397209/Screenshot_2025-11-17_at_21.33.19_fjuyw4.png'
+    title: 'Quizzes with instant results',
+    description: 'Multiple-choice quizzes are marked as soon as you submit, with the right answer for each question.',
+    icon: 'question',
   },
   {
-    title: 'Assessments',
-    description: 'Built-in assignments and automated grading workflows to evaluate learning.',
-    gradient: 'from-blue-500 to-cyan-500',
-    image: 'https://res.cloudinary.com/dlkt7gfbc/image/upload/v1763397392/Screenshot_2025-11-17_at_21.36.19_mjji7x.png'
-  }
-]
+    title: 'Assignments with feedback',
+    description: 'Hand in a file, text or a link. Your instructor grades it and can leave written feedback.',
+    icon: 'clipboard',
+  },
+  {
+    title: 'Progress and streaks',
+    description: 'See how much of each course you have finished and how many days in a row you have studied.',
+    icon: 'chart',
+  },
+  {
+    title: 'Lesson notes',
+    description: 'Keep private notes next to the lesson you are studying.',
+    icon: 'edit',
+  },
+  {
+    title: 'Certificates',
+    description: 'When you finish a course, its instructor can issue you a certificate of completion.',
+    icon: 'award',
+  },
+];

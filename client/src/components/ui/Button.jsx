@@ -1,30 +1,63 @@
-import React from 'react'
+import { Link } from 'react-router-dom';
+import Icon from './Icon';
+import Spinner from './Spinner';
 
-export default function Button({ children, onClick, type = 'button', variant = 'primary', fullWidth = false, disabled = false, className = '', size = 'md' }) {
-  const baseClasses = 'rounded-lg font-semibold transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed'
-  
-  const variants = {
-    primary: 'bg-[#6b00b3] text-white hover:bg-[#4a007d] hover:shadow-lg',
-    outline: 'border-2 border-[#6b00b3] text-[#6b00b3] hover:bg-[#f3e6ff]',
-    secondary: 'bg-gray-200 text-gray-800 hover:bg-gray-300'
-  }
+const VARIANTS = {
+  primary: 'border-primary bg-primary text-white hover:border-primary-dark hover:bg-primary-dark',
+  outline: 'border-primary bg-transparent text-primary hover:bg-primary-light',
+  secondary: 'border-gray-200 bg-gray-200 text-text-dark hover:border-gray-300 hover:bg-gray-300',
+  danger: 'border-danger bg-danger text-white hover:border-danger-dark hover:bg-danger-dark',
+  ghost: 'border-transparent bg-transparent text-primary hover:bg-primary-light',
+};
 
-  const sizes = {
-    sm: 'px-4 py-2 text-sm',
-    md: 'px-6 py-3',
-    lg: 'px-8 py-4 text-lg'
-  }
-  
-  const widthClass = fullWidth ? 'w-full' : ''
-  
-  return (
-    <button
-      type={type}
-      onClick={onClick}
-      disabled={disabled}
-      className={`${baseClasses} ${variants[variant]} ${sizes[size]} ${widthClass} ${className}`}
-    >
+const SIZES = {
+  sm: 'px-3 py-1.5 text-sm',
+  md: 'px-5 py-2.5',
+  lg: 'px-7 py-3.5 text-lg',
+};
+
+/** Renders a router link styled as a button when `to` is given. */
+export default function Button({
+  children,
+  to,
+  type = 'button',
+  variant = 'primary',
+  size = 'md',
+  icon,
+  fullWidth = false,
+  loading = false,
+  disabled = false,
+  className = '',
+  ...props
+}) {
+  const classes = [
+    'inline-flex items-center justify-center gap-2 rounded-lg border-2 font-semibold transition-colors',
+    'disabled:cursor-not-allowed disabled:opacity-50',
+    VARIANTS[variant],
+    SIZES[size],
+    fullWidth ? 'w-full' : '',
+    className,
+  ].join(' ');
+
+  const content = (
+    <>
+      {loading && <Spinner size="sm" label={null} className="text-current" />}
+      {icon && !loading && <Icon name={icon} className="h-5 w-5 shrink-0" />}
       {children}
+    </>
+  );
+
+  if (to) {
+    return (
+      <Link to={to} className={classes} {...props}>
+        {content}
+      </Link>
+    );
+  }
+
+  return (
+    <button type={type} disabled={disabled || loading} aria-busy={loading || undefined} className={classes} {...props}>
+      {content}
     </button>
-  )
+  );
 }

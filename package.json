@@ -15,7 +15,6 @@
     "client:preview": "cd client && npm run preview",
     "client:lint": "cd client && npm run lint",
     "build": "cd server && npm install && cd ../client && npm install && npm run build",
-    "test": "bash test_all_routes.sh",
     "setup": "npm install && cd server && npm install && cd ../client && npm install",
     "install:all": "npm install && cd server && npm install && cd ../client && npm install"
   },

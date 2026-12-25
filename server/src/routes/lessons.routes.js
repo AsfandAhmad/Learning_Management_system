@@ -1,59 +1,64 @@
 import { Router } from "express";
 import {
-    getLessons,
-    getLessonById,
-    createLesson,
-    updateLesson,
-    deleteLesson,
-    getLessonViews,
-    updateLessonProgress,
-    saveStudentNote,
-    getStudentNotes,
-    updateStudentNote,
-    deleteStudentNote,
-    uploadLessonVideo,
-    getLessonVideos,
-    deleteVideo,
-    uploadLessonDocument,
-    getLessonDocuments,
-    deleteDocument,
-    uploadStudentNotes
+  createLesson,
+  deleteDocument,
+  deleteLesson,
+  deleteStudentNote,
+  deleteVideo,
+  getLessonById,
+  getLessonDocuments,
+  getLessons,
+  getLessonVideos,
+  getLessonViews,
+  getStudentNotes,
+  loadLesson,
+  loadLessonParent,
+  requireContentAccess,
+  requireEnrollment,
+  requireLessonOwner,
+  requireOwnerOrAdmin,
+  saveStudentNote,
+  updateLesson,
+  updateLessonProgress,
+  updateStudentNote,
+  uploadLessonDocument,
+  uploadLessonVideo
 } from "../controllers/lessons.controller.js";
-import { uploadVideo, uploadDocument, uploadStudentSubmission } from "../utils/fileUpload.js";
 import { isAuth, isInstructor, isStudent } from "../middleware/auth.js";
+import { uploadDocument, uploadVideo } from "../utils/fileUpload.js";
+import { numericParam, requireNumericParams } from "../utils/validate.js";
 
+// Mounted below both /courses/:courseId and /sections/:sectionId
 const router = Router({ mergeParams: true });
+router.use(requireNumericParams("courseId", "sectionId"));
+router.param("lessonId", numericParam);
+router.param("noteId", numericParam);
 
-// List all lessons
-router.get("/", getLessons);
+const asMember = [isAuth, loadLesson, requireContentAccess];
+const asOwner = [isAuth, isInstructor, loadLesson, requireLessonOwner];
+const asStudent = [isAuth, isStudent, loadLesson, requireEnrollment];
 
-// Teacher create new lesson
-router.post("/", isAuth, isInstructor, createLesson);
+router.get("/", isAuth, loadLessonParent, requireContentAccess, getLessons);
+router.post("/", isAuth, isInstructor, loadLessonParent, requireLessonOwner, createLesson);
 
-// ID-based routes
-router.get("/:lessonId", getLessonById);
-router.get("/:lessonId/views", getLessonViews);
-router.put("/:lessonId", isAuth, isInstructor, updateLesson);
-router.delete("/:lessonId", isAuth, isInstructor, deleteLesson);
+router.get("/:lessonId", asMember, getLessonById);
+router.put("/:lessonId", asOwner, updateLesson);
+router.delete("/:lessonId", asOwner, deleteLesson);
+router.get("/:lessonId/views", isAuth, loadLesson, requireOwnerOrAdmin, getLessonViews);
 
-// Video Lecture Management (Teacher only)
-router.post("/:lessonId/videos/upload", isAuth, isInstructor, uploadVideo, uploadLessonVideo);
-router.get("/:lessonId/videos", getLessonVideos);
-router.delete("/:lessonId/videos/:videoId", isAuth, isInstructor, deleteVideo);
+router.get("/:lessonId/videos", asMember, getLessonVideos);
+router.post("/:lessonId/videos/upload", asOwner, uploadVideo, uploadLessonVideo);
+router.delete("/:lessonId/videos/:videoId", asOwner, deleteVideo);
 
-// Lesson Documents (Teacher - notes, resources)
-router.post("/:lessonId/documents/upload", isAuth, isInstructor, uploadDocument, uploadLessonDocument);
-router.get("/:lessonId/documents", getLessonDocuments);
-router.delete("/:lessonId/documents/:docId", isAuth, isInstructor, deleteDocument);
+router.get("/:lessonId/documents", asMember, getLessonDocuments);
+router.post("/:lessonId/documents/upload", asOwner, uploadDocument, uploadLessonDocument);
+router.delete("/:lessonId/documents/:docId", asOwner, deleteDocument);
 
-// Student Progress Tracking
-router.put("/:lessonId/progress", isAuth, isStudent, updateLessonProgress);
+router.put("/:lessonId/progress", asStudent, updateLessonProgress);
 
-// Student Notes & Submissions
-router.post("/:lessonId/notes", isAuth, isStudent, saveStudentNote);
-router.post("/:lessonId/notes/upload", isAuth, isStudent, uploadStudentSubmission, uploadStudentNotes);
-router.get("/:lessonId/notes", isAuth, isStudent, getStudentNotes);
-router.put("/:lessonId/notes/:noteId", isAuth, isStudent, updateStudentNote);
-router.delete("/:lessonId/notes/:noteId", isAuth, isStudent, deleteStudentNote);
+router.get("/:lessonId/notes", asStudent, getStudentNotes);
+router.post("/:lessonId/notes", asStudent, saveStudentNote);
+router.put("/:lessonId/notes/:noteId", asStudent, updateStudentNote);
+router.delete("/:lessonId/notes/:noteId", asStudent, deleteStudentNote);
 
 export default router;

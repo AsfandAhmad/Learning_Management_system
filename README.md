@@ -9,21 +9,22 @@ NexLern is a full-stack learning management system with separate experiences for
 ## Features
 
 **Students**
-- Register, browse courses and enroll
+- Browse the course catalogue, register and enroll
 - View lessons, take quizzes with automatic scoring, and submit assignments
-- Track course progress
+- Keep lesson notes, track progress and collect certificates
 
 **Instructors**
 - Register with a CV (PDF, DOC or DOCX)
 - Create, publish and manage courses, sections and lessons
 - Attach videos and documents to lessons
-- Build quizzes with multiple-choice questions, and create assignments
+- Build quizzes with multiple-choice questions, and create and grade assignments
+- Follow student progress and issue certificates
 
 **Admins**
 - Review instructor applications and CVs, then approve or reject them
-- View platform statistics
+- Block or unblock students, and view courses and platform statistics
 
-The API also has endpoints for lesson notes, assignment grading, certificates, activity logs and learning analytics.
+New instructors can sign in only after an admin approves them. CVs and assignment submissions are private.
 
 ## Tech stack
 
@@ -87,7 +88,7 @@ npm run install:all
 
 ### 2. Configure the server
 
-Create `server/.env`:
+Copy `server/.env.example` to `server/.env` and fill it in:
 
 ```env
 PORT=5000
@@ -105,9 +106,9 @@ JWT_SECRET=replace_with_a_long_random_string
 ALLOWED_ORIGINS=
 ```
 
-Set every `DB_*` value. The server falls back to a hosted database configuration when they are missing.
+The five `DB_*` values above are required; the server does not start without them. Set `DB_SSL_REJECT_UNAUTHORIZED=true` to verify the database certificate.
 
-The client needs no configuration in development, because Vite proxies `/api` to `http://localhost:5000`. To use a different API, set `VITE_API_URL` in `client/.env`.
+The client needs no configuration in development, because Vite proxies `/api` and `/uploads` to `http://localhost:5000` (change this with `API_PROXY_TARGET`). To use a different API, set `VITE_API_URL` in `client/.env`.
 
 ### 3. Create the database
 
@@ -133,21 +134,14 @@ npm run dev
 
 ### 5. Create an admin
 
-Generate a password hash:
+Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `server/.env`, then run:
 
 ```bash
 cd server
-node -e "import('bcrypt').then(async b => console.log(await b.default.hash(process.argv[1], 10)))" "choose-a-strong-password"
+npm run db:seed-admin
 ```
 
-Insert the admin in MySQL, using the hash you generated:
-
-```sql
-INSERT INTO Admin (FullName, Email, PasswordHash)
-VALUES ('Admin', 'admin@example.com', '<generated-hash>');
-```
-
-Then sign in using the admin login in the site footer.
+Then sign in using the admin login at `/admin/login`.
 
 ## Scripts
 
@@ -196,12 +190,12 @@ Import `LMS_API.postman_collection.json` into Postman for sample requests. See `
 ## Known limitations
 
 - This is a learning project. Review authentication and access control before using it in production.
-- Uploaded files are saved in `server/uploads`, but `/uploads` is served from a different directory, so file links currently return 404.
-- The Express server does not serve the built client, so host the two separately.
-- There is no automated test suite yet; `npm test` points to a script that is not in the repository.
+- Quiz time limits are enforced in the browser only.
+- Login has no rate limiting, and changing a password does not sign out other sessions.
+- There is no automated test suite in the repository yet.
 
 ## Contributing
 
 1. Fork the repository and create a branch.
-2. Make your changes, and check that `npm run client:build` succeeds and `npm run client:lint` shows no new problems (it currently reports existing ones).
+2. Make your changes, and check that `npm run client:build` succeeds and `npm run client:lint` reports no errors.
 3. Open a pull request describing what changed and why.

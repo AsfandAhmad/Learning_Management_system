@@ -1,37 +1,33 @@
 import { Router } from "express";
+import { loadVisibleCourse, requireCourseOwner } from "../controllers/courses.controller.js";
 import {
-    getSections,
-    getSectionById,
-    createSection,
-    updateSection,
-    deleteSection,
-    getCourseCurriculum,
-    getStudentProgress,
-    markSectionComplete
+  createSection,
+  deleteSection,
+  getCourseCurriculum,
+  getSectionById,
+  getSections,
+  getStudentProgress,
+  markSectionComplete,
+  requireSectionInCourse,
+  updateSection
 } from "../controllers/sections.controller.js";
-import { isAuth, isInstructor, isStudent } from "../middleware/auth.js";
+import { isAuth, isInstructor, isStudent, optionalAuth } from "../middleware/auth.js";
+import { numericParam, requireNumericParams } from "../utils/validate.js";
 
 const router = Router({ mergeParams: true });
+router.use(requireNumericParams("courseId"));
+router.param("sectionId", numericParam);
 
-// Specific routes first (before ID-based routes)
-// Public routes
-router.get("/curriculum", getCourseCurriculum);
+router.get("/", optionalAuth, loadVisibleCourse, getSections);
+router.post("/", isAuth, isInstructor, requireCourseOwner, createSection);
 
-// Student progress routes (specific path)
+// Fixed paths come before /:sectionId
+router.get("/curriculum", optionalAuth, loadVisibleCourse, getCourseCurriculum);
 router.get("/student/progress", isAuth, isStudent, getStudentProgress);
 
-// Teacher routes (create new section)
-router.post("/", isAuth, isInstructor, createSection);
-
-// General list route
-router.get("/", getSections);
-
-// ID-based routes (after specific routes)
-router.get("/:sectionId", getSectionById);
-router.put("/:sectionId", isAuth, isInstructor, updateSection);
-router.delete("/:sectionId", isAuth, isInstructor, deleteSection);
-
-// Student completion marking
-router.post("/:sectionId/complete", isAuth, isStudent, markSectionComplete);
+router.get("/:sectionId", optionalAuth, loadVisibleCourse, requireSectionInCourse, getSectionById);
+router.put("/:sectionId", isAuth, isInstructor, requireCourseOwner, requireSectionInCourse, updateSection);
+router.delete("/:sectionId", isAuth, isInstructor, requireCourseOwner, requireSectionInCourse, deleteSection);
+router.post("/:sectionId/complete", isAuth, isStudent, requireSectionInCourse, markSectionComplete);
 
 export default router;

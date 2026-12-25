@@ -6,6 +6,7 @@
   "scripts": {
     "build": "echo 'No build step needed'",
     "db:init": "node src/db/init-fixed.js",
+    "db:seed-admin": "node src/db/seedAdmin.js",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "test-cloud": "node scripts/test-cloud-connection.js",

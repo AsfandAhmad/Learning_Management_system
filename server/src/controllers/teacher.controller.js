@@ -1,146 +1,173 @@
 import { pool } from "../config/db.js";
-import path from "path";
-import { deleteFile, getFileUrl } from "../utils/fileUpload.js";
+import { deleteFile } from "../utils/fileUpload.js";
+import {
+    changePassword,
+    httpError,
+    parseFullName
+} from "../utils/accounts.js";
+import {
+    adminCvUrl,
+    deleteCvFile,
+    findCv,
+    insertCv,
+    ownCvUrl,
+    sendCv,
+    withCvLinks
+} from "../utils/teacherCv.js";
+import { parseText, readField } from "../utils/validate.js";
+
+const LINKED_DOCUMENT_TYPES = ["Certificate", "Qualification", "Other"];
+
+const findProfile = async (teacherId) => {
+    const [[teacher]] = await pool.query(
+        "SELECT TeacherID, FullName, Email, Qualification, Bio, ProfilePhoto, Status, CreatedAt FROM Teacher WHERE TeacherID = ?",
+        [teacherId]
+    );
+    return teacher;
+};
 
 // GET teacher profile
 export async function getTeacherProfile(req, res, next) {
     try {
-        const teacherId = req.user.teacherId;
-
-        const [teacher] = await pool.query(
-            "SELECT TeacherID, FullName, Email, Qualification, ProfilePhoto, Status, CreatedAt FROM Teacher WHERE TeacherID = ?",
-            [teacherId]
-        );
-        if (!teacher.length) return res.status(404).json({ message: "Teacher not found" });
-
-        res.json(teacher[0]);
+        const teacher = await findProfile(req.user.teacherId);
+        if (!teacher) return res.status(404).json({ message: "Teacher not found" });
+        res.json(teacher);
     } catch (e) { next(e); }
 }
 
-// PUT update teacher profile
+// PUT update teacher profile; omitted fields keep their value
 export async function updateTeacherProfile(req, res, next) {
     try {
-        const teacherId = req.user.teacherId;
-        const { FullName, Qualification, Bio } = req.body;
+        const { teacherId } = req.user;
+        const fullName = readField(req.body, "FullName");
+        const qualification = readField(req.body, "Qualification");
+        const bio = readField(req.body, "Bio");
 
-        await pool.query(
-            "UPDATE Teacher SET FullName = ?, Qualification = ?, Bio = ? WHERE TeacherID = ?",
-            [FullName, Qualification, Bio, teacherId]
-        );
-        res.json({ ok: true, message: "Profile updated successfully" });
+        const changes = {};
+        if (fullName !== undefined) changes.FullName = parseFullName(fullName);
+        if (qualification !== undefined) {
+            changes.Qualification = parseText(qualification, "Qualification", { max: 1000 });
+        }
+        if (bio !== undefined) changes.Bio = parseText(bio, "Bio", { max: 5000 });
+        if (!Object.keys(changes).length) throw httpError(400, "No profile fields provided");
+
+        await pool.query("UPDATE Teacher SET ? WHERE TeacherID = ?", [changes, teacherId]);
+        res.json({
+            ok: true,
+            message: "Profile updated successfully",
+            profile: await findProfile(teacherId)
+        });
     } catch (e) { next(e); }
 }
 
-// POST upload CV document
-export async function uploadCV(req, res, next) {
+// PUT update teacher password
+export async function updateTeacherPassword(req, res, next) {
     try {
-        if (!req.file) {
-            return res.status(400).json({ message: "No file uploaded" });
-        }
+        await changePassword(pool, "Teacher", "TeacherID", req.user.teacherId, req.body);
+        res.json({ ok: true, message: "Password updated successfully" });
+    } catch (e) { next(e); }
+}
 
-        const teacherId = req.user.teacherId;
-        const filePath = `/uploads/cvs/${req.file.filename}`;
+// Swaps the CV record and returns the file URLs that are no longer referenced
+async function replaceCv(teacherId, file) {
+    const connection = await pool.getConnection();
+    try {
+        await connection.beginTransaction();
+        const [previous] = await connection.query(
+            "SELECT FileURL FROM TeacherDocument WHERE TeacherID = ? AND DocumentType = 'CV' FOR UPDATE",
+            [teacherId]
+        );
+        await connection.query(
+            "DELETE FROM TeacherDocument WHERE TeacherID = ? AND DocumentType = 'CV'",
+            [teacherId]
+        );
+        await insertCv(connection, teacherId, file);
+        await connection.commit();
+        return previous.map((doc) => doc.FileURL);
+    } catch (err) {
+        await connection.rollback();
+        throw err;
+    } finally {
+        connection.release();
+    }
+}
 
-        // Check if teacher already has a CV, delete the old one
-        try {
-            const [existing] = await pool.query(
-                "SELECT FileName FROM TeacherDocument WHERE TeacherID = ? AND DocumentType = 'CV'",
-                [teacherId]
-            );
-
-            if (existing.length) {
-                // Delete old file
-                const oldPath = path.join(process.cwd(), 'uploads/cvs', existing[0].FileName);
-                deleteFile(oldPath);
-                // Delete database record
-                await pool.query(
-                    "DELETE FROM TeacherDocument WHERE TeacherID = ? AND DocumentType = 'CV'",
-                    [teacherId]
-                );
-            }
-
-            // Insert new document
-            await pool.query(
-                "INSERT INTO TeacherDocument (TeacherID, DocumentType, FileName, FileURL, UploadedAt) VALUES (?, 'CV', ?, ?, NOW())",
-                [teacherId, req.file.filename, getFileUrl(req, `cvs/${req.file.filename}`)]
-            );
-        } catch (dbErr) {
-            console.warn('Warning: Could not store CV in database:', dbErr.message);
-        }
+// POST upload CV document, replacing any existing one
+export async function uploadCV(req, res, next) {
+    if (!req.file) return res.status(400).json({ message: "No file uploaded" });
+    try {
+        const replacedUrls = await replaceCv(req.user.teacherId, req.file);
+        replacedUrls.forEach(deleteCvFile);
 
         res.status(201).json({
             message: "CV uploaded successfully",
-            fileName: req.file.filename,
-            fileURL: getFileUrl(req, `cvs/${req.file.filename}`)
+            fileName: req.file.originalname,
+            fileURL: ownCvUrl
         });
-    } catch (e) { next(e); }
+    } catch (e) {
+        deleteFile(req.file.path);
+        next(e);
+    }
 }
 
 // GET teacher documents
 export async function getTeacherDocuments(req, res, next) {
     try {
-        const teacherId = req.user.teacherId;
-
-        try {
-            const [documents] = await pool.query(
-                "SELECT DocumentID, DocumentType, FileName, FileURL, UploadedAt FROM TeacherDocument WHERE TeacherID = ? ORDER BY UploadedAt DESC",
-                [teacherId]
-            );
-            res.json(documents);
-        } catch (dbErr) {
-            console.warn('Warning: Could not retrieve documents:', dbErr.message);
-            res.json([]); // Return empty array if table doesn't exist
-        }
+        const [documents] = await pool.query(
+            "SELECT DocumentID, DocumentType, FileName, FileURL, UploadedAt FROM TeacherDocument WHERE TeacherID = ? ORDER BY UploadedAt DESC",
+            [req.user.teacherId]
+        );
+        res.json(withCvLinks(documents, ownCvUrl));
     } catch (e) { next(e); }
 }
 
-// GET teacher CV
+// GET CV details, for the teacher concerned or an admin
 export async function getTeacherCV(req, res, next) {
     try {
-        const { teacherId } = req.params;
-
-        try {
-            const [document] = await pool.query(
-                "SELECT DocumentID, FileName, FileURL FROM TeacherDocument WHERE TeacherID = ? AND DocumentType = 'CV'",
-                [teacherId]
-            );
-
-            if (!document || !document.length) {
-                return res.status(404).json({ message: "CV not found" });
-            }
-
-            // Ensure FileURL is absolute (includes host) for frontend consumption
-            let fileURL = document[0].FileURL || '';
-            if (fileURL && fileURL.startsWith('/uploads')) {
-                fileURL = `${req.protocol}://${req.get('host')}${fileURL}`;
-            }
-            document[0].FileURL = fileURL;
-
-            res.json(document[0]);
-        } catch (dbErr) {
-            console.warn('Warning: Could not retrieve CV:', dbErr.message);
-            res.status(404).json({ message: "CV not found or error retrieving" });
+        const teacherId = Number(req.params.teacherId);
+        const isAdmin = Boolean(req.user.adminId);
+        if (!isAdmin && req.user.teacherId !== teacherId) {
+            return res.status(403).json({ message: "You can only view your own CV" });
         }
+
+        const cv = await findCv(teacherId);
+        if (!cv) return res.status(404).json({ message: "CV not found" });
+        res.json({ ...cv, FileURL: isAdmin ? adminCvUrl(teacherId) : ownCvUrl });
     } catch (e) { next(e); }
 }
 
-// POST upload document
+// GET the signed-in teacher's CV file
+export async function downloadOwnCV(req, res, next) {
+    try {
+        await sendCv(res, next, req.user.teacherId);
+    } catch (e) { next(e); }
+}
+
+function parseDocumentLink(value) {
+    const link = parseText(value, "File URL", { max: 500 });
+    // Admins open these links, so only web addresses are accepted
+    if (!link || !/^https?:\/\//i.test(link) || !URL.canParse(link)) {
+        throw httpError(400, "File URL must be a valid http(s) link");
+    }
+    return link;
+}
+
+// POST add a supporting document by link. CVs go through the upload endpoint instead.
 export async function uploadDocument(req, res, next) {
     try {
-        const teacherId = req.user.teacherId;
-        const { DocumentType, FileName, FileURL } = req.body;
-
-        try {
-            const [result] = await pool.query(
-                "INSERT INTO TeacherDocument (TeacherID, DocumentType, FileName, FileURL) VALUES (?, ?, ?, ?)",
-                [teacherId, DocumentType, FileName, FileURL]
-            );
-            res.status(201).json({ DocumentID: result.insertId, message: "Document uploaded successfully" });
-        } catch (dbErr) {
-            console.warn('Warning: Could not store document:', dbErr.message);
-            // Return success but without document ID since table doesn't exist
-            res.status(201).json({ DocumentID: null, message: "Document uploaded successfully (not stored in database)" });
+        const { DocumentType } = req.body;
+        if (!LINKED_DOCUMENT_TYPES.includes(DocumentType)) {
+            throw httpError(400, `Document type must be one of: ${LINKED_DOCUMENT_TYPES.join(", ")}`);
         }
+        const fileName = parseText(req.body.FileName, "File name", { max: 255 });
+        if (!fileName) throw httpError(400, "File name is required");
+        const fileUrl = parseDocumentLink(req.body.FileURL);
+
+        const [result] = await pool.query(
+            "INSERT INTO TeacherDocument (TeacherID, DocumentType, FileName, FileURL) VALUES (?, ?, ?, ?)",
+            [req.user.teacherId, DocumentType, fileName, fileUrl]
+        );
+        res.status(201).json({ DocumentID: result.insertId, message: "Document uploaded successfully" });
     } catch (e) { next(e); }
 }
 
@@ -148,24 +175,16 @@ export async function uploadDocument(req, res, next) {
 export async function deleteDocument(req, res, next) {
     try {
         const { docId } = req.params;
-        const teacherId = req.user.teacherId;
+        const [[doc]] = await pool.query(
+            "SELECT TeacherID, DocumentType, FileURL FROM TeacherDocument WHERE DocumentID = ?",
+            [docId]
+        );
+        if (!doc) return res.status(404).json({ message: "Document not found" });
+        if (doc.TeacherID !== req.user.teacherId) return res.status(403).json({ message: "Unauthorized" });
 
-        try {
-            // Verify document belongs to teacher
-            const [doc] = await pool.query(
-                "SELECT DocumentID, TeacherID FROM TeacherDocument WHERE DocumentID = ?",
-                [docId]
-            );
-            if (!doc.length || doc[0].TeacherID !== teacherId) {
-                return res.status(403).json({ message: "Unauthorized" });
-            }
-
-            await pool.query("DELETE FROM TeacherDocument WHERE DocumentID = ?", [docId]);
-            res.json({ ok: true, message: "Document deleted successfully" });
-        } catch (dbErr) {
-            console.warn('Warning: Could not delete document:', dbErr.message);
-            res.status(404).json({ message: "Document not found or error deleting" });
-        }
+        await pool.query("DELETE FROM TeacherDocument WHERE DocumentID = ?", [docId]);
+        if (doc.DocumentType === "CV") deleteCvFile(doc.FileURL);
+        res.json({ ok: true, message: "Document deleted successfully" });
     } catch (e) { next(e); }
 }
 
@@ -177,7 +196,8 @@ export async function getTeacherCourses(req, res, next) {
         const [courses] = await pool.query(
             `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.ThumbnailURL, c.Status, c.CreatedAt,
               (SELECT COUNT(*) FROM Enrollment WHERE CourseID = c.CourseID) as StudentCount,
-              (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) as SectionCount
+              (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) as SectionCount,
+              (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = c.CourseID) as LessonCount
        FROM Course c 
        WHERE c.TeacherID = ? 
        ORDER BY c.CreatedAt DESC`,

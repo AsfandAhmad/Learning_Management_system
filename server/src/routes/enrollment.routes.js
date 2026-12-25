@@ -4,7 +4,6 @@ import {
     getEnrollmentById,
     getCourseEnrollments,
     enrollStudent,
-    enrollStudentFromBody,
     updateEnrollment,
     issueCertificate,
     unenrollStudent,
@@ -18,18 +17,16 @@ const router = Router();
 // Student routes
 router.get("/", isAuth, isStudent, getStudentEnrollments);
 router.get("/my-enrollments", isAuth, isStudent, getStudentEnrollments);
-router.get("/:enrollmentId", isAuth, isStudent, getEnrollmentById);
+router.post("/", isAuth, isStudent, enrollStudent);
 router.post("/courses/:courseId", isAuth, isStudent, enrollStudent);
-router.post("/", isAuth, isStudent, enrollStudentFromBody); // Accept courseId in body
-router.delete("/:enrollmentId", isAuth, isStudent, unenrollStudent);
+router.get("/:enrollmentId", isAuth, isStudent, getEnrollmentById);
 router.get("/:enrollmentId/progress", isAuth, isStudent, getStudentProgress);
-router.put("/:enrollmentId/progress", isAuth, isStudent, updateEnrollment);
+router.delete("/:enrollmentId", isAuth, isStudent, unenrollStudent);
 
 // Teacher routes
 router.get("/courses/:courseId/students", isAuth, isInstructor, getCourseEnrollments);
+router.get("/courses/:courseId/stats", isAuth, isInstructor, getEnrollmentStats);
 router.put("/:enrollmentId", isAuth, isInstructor, updateEnrollment);
 router.post("/:enrollmentId/certificate", isAuth, isInstructor, issueCertificate);
-router.delete("/:enrollmentId", isAuth, isInstructor, unenrollStudent);
-router.get("/courses/:courseId/stats", isAuth, isInstructor, getEnrollmentStats);
 
 export default router;

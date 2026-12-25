@@ -1,40 +1,40 @@
 import { Router } from "express";
 import {
-    listCourses,
-    getCourseById,
-    createCourse,
-    updateCourse,
-    deleteCourse,
-    getTeacherCourses,
-    enrollCourse,
-    getStudentCourses,
-    getCourseEnrollments,
-    unenrollCourse
+  createCourse,
+  deleteCourse,
+  getCourseById,
+  getStudentCourses,
+  getTeacherCourses,
+  listCourses,
+  loadVisibleCourse,
+  requireCourseOwner,
+  updateCourse,
+  uploadCourseThumbnail
 } from "../controllers/courses.controller.js";
-import { isAuth, isInstructor, isStudent } from "../middleware/auth.js";
+import { enrollStudent, getCourseEnrollments, unenrollStudent } from "../controllers/enrollment.controller.js";
+import { isAuth, isInstructor, isStudent, optionalAuth } from "../middleware/auth.js";
+import { uploadThumbnail } from "../utils/fileUpload.js";
+import { numericParam } from "../utils/validate.js";
 
 const router = Router();
+router.param("courseId", numericParam);
+router.param("enrollmentId", numericParam);
 
-// Public routes - list and get courses
-router.get("/", listCourses);
-
-// Teacher routes - create, view their courses
+router.get("/", optionalAuth, listCourses);
 router.post("/", isAuth, isInstructor, createCourse);
-router.get("/teacher/my-courses", isAuth, isInstructor, getTeacherCourses);
 
-// Student routes - view their courses and enroll
+// Fixed paths come before /:courseId
+router.get("/teacher/my-courses", isAuth, isInstructor, getTeacherCourses);
 router.get("/student/my-courses", isAuth, isStudent, getStudentCourses);
 
-// ID-based routes (after specific paths to avoid conflicts)
-router.get("/:courseId", getCourseById);
-router.put("/:courseId", isAuth, isInstructor, updateCourse);
-router.delete("/:courseId", isAuth, isInstructor, deleteCourse);
+router.get("/:courseId", optionalAuth, loadVisibleCourse, getCourseById);
+router.put("/:courseId", isAuth, isInstructor, requireCourseOwner, updateCourse);
+router.delete("/:courseId", isAuth, isInstructor, requireCourseOwner, deleteCourse);
+router.post("/:courseId/thumbnail", isAuth, isInstructor, requireCourseOwner, uploadThumbnail, uploadCourseThumbnail);
 
-// Enrollment routes
-router.post("/:courseId/enroll", isAuth, isStudent, enrollCourse);
+// Aliases of the /api/enrollments endpoints
+router.post("/:courseId/enroll", isAuth, isStudent, enrollStudent);
 router.get("/:courseId/enrollments", isAuth, isInstructor, getCourseEnrollments);
-
-// Unenroll route (both teacher and student)
-router.delete("/enrollments/:enrollmentId", isAuth, unenrollCourse);
+router.delete("/enrollments/:enrollmentId", isAuth, unenrollStudent);
 
 export default router;

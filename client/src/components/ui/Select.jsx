@@ -1,26 +1,29 @@
-export default function Select({ label, required, error, options = [], ...props }) {
+import Field from './Field';
+
+/** Pass `placeholder={null}` when every choice is a real option. */
+export default function Select({
+  id,
+  label,
+  required,
+  error,
+  hint,
+  className,
+  options = [],
+  placeholder = 'Select an option',
+  ...props
+}) {
   return (
-    <div className="mb-4">
-      {label && (
-        <label className="block text-sm font-medium text-text-dark mb-1">
-          {label}
-          {required && <span className="text-primary ml-1">*</span>}
-        </label>
+    <Field id={id} label={label} required={required} error={error} hint={hint} className={className}>
+      {(controlProps) => (
+        <select {...props} {...controlProps}>
+          {placeholder !== null && <option value="">{placeholder}</option>}
+          {options.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       )}
-      <select
-        className={`w-full px-4 py-2 bg-white border rounded-lg text-text-dark focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all ${
-          error ? 'border-red-500' : 'border-gray-300'
-        }`}
-        {...props}
-      >
-        <option value="">Select an option</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-      {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
-    </div>
+    </Field>
   );
 }

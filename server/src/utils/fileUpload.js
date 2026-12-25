@@ -1,310 +1,163 @@
 import multer from "multer";
+import crypto from "crypto";
+import fs from "fs";
 import path from "path";
-import { fileURLToPath } from 'url';
-import { dirname } from 'path';
-import fs from 'fs';
+import { fileURLToPath } from "url";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
+export const uploadsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../uploads");
 
-// Ensure all upload directories exist
-const uploadsDir = path.join(__dirname, '../../uploads');
-const cvDir = path.join(uploadsDir, 'cvs');
-const resourcesDir = path.join(uploadsDir, 'resources');
-const thumbnailsDir = path.join(uploadsDir, 'thumbnails');
-const assignmentsDir = path.join(uploadsDir, 'assignments');
-const videosDir = path.join(uploadsDir, 'videos');
-const documentsDir = path.join(uploadsDir, 'documents');
+const MB = 1024 * 1024;
+const DOC = "application/msword";
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const ZIP = ["application/zip", "application/x-zip-compressed"];
 
-// Create base directories
-[uploadsDir, cvDir, resourcesDir, thumbnailsDir, assignmentsDir, videosDir, documentsDir].forEach(dir => {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
+// Files are served by extension, so the extension must be allowed and agree with the declared type.
+const TYPES = {
+  ".pdf": ["application/pdf"],
+  ".doc": [DOC],
+  ".docx": [DOCX],
+  ".xls": ["application/vnd.ms-excel"],
+  ".xlsx": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ".ppt": ["application/vnd.ms-powerpoint"],
+  ".pptx": ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ".zip": ZIP,
+  ".txt": ["text/plain"],
+  ".md": ["text/markdown", "text/x-markdown", "text/plain"],
+  ".jpg": ["image/jpeg"],
+  ".jpeg": ["image/jpeg"],
+  ".png": ["image/png"],
+  ".webp": ["image/webp"],
+  ".mp4": ["video/mp4"],
+  ".m4v": ["video/mp4", "video/x-m4v"],
+  ".webm": ["video/webm"],
+  ".ogv": ["video/ogg"],
+  ".ogg": ["video/ogg"],
+  ".mov": ["video/quicktime"]
+};
+
+const IMAGES = [".jpg", ".jpeg", ".png", ".webp"];
+const OFFICE = [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".txt"];
+const VIDEOS = [".mp4", ".m4v", ".webm", ".ogv", ".ogg", ".mov"];
+
+const extensionOf = (name) => path.extname(name || "").toLowerCase();
+
+export const isInlineSafe = (filePath) => extensionOf(filePath) in TYPES;
+
+const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+
+const fileFilter = (extensions, message) => (req, file, cb) => {
+  // Browsers send multipart filenames as UTF-8, which multer decodes as latin1.
+  file.originalname = Buffer.from(file.originalname, "latin1").toString("utf8");
+  const extension = extensionOf(file.originalname);
+  const typeMatches =
+    file.mimetype === "application/octet-stream" || TYPES[extension]?.includes(file.mimetype);
+  if (extensions.includes(extension) && typeMatches) return cb(null, true);
+  cb(badRequest(message));
+};
+
+const createUpload = ({ field, folder, prefix, extensions, maxSize, message }) =>
+  multer({
+    storage: multer.diskStorage({
+      destination: (req, file, cb) => {
+        let directory;
+        try {
+          directory = path.join(uploadsDir, folder(req));
+        } catch (err) {
+          return cb(err);
+        }
+        fs.mkdir(directory, { recursive: true }, (err) => cb(err, directory));
+      },
+      filename: (req, file, cb) => {
+        const unique = `${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+        cb(null, `${prefix(req)}_${unique}${extensionOf(file.originalname)}`);
+      }
+    }),
+    fileFilter: fileFilter(extensions, message),
+    limits: { fileSize: maxSize, files: 1 }
+  }).single(field);
+
+// Route params become folder names, so only plain numeric ids are accepted.
+const idSegment = (value) => {
+  if (!/^\d+$/.test(String(value))) throw badRequest("Invalid id");
+  return String(value);
+};
+
+export const uploadCV = createUpload({
+  field: "cv",
+  folder: () => "cvs",
+  prefix: () => "teacher",
+  extensions: [".pdf", ".doc", ".docx"],
+  maxSize: 5 * MB,
+  message: "Only PDF, DOC, and DOCX files are allowed for CV"
 });
 
-// Helper function to create course-specific subdirectories
-const ensureCourseDir = (baseDir, courseId) => {
-  const courseDir = path.join(baseDir, String(courseId));
-  if (!fs.existsSync(courseDir)) {
-    fs.mkdirSync(courseDir, { recursive: true });
-  }
-  return courseDir;
-};
-
-// Helper function to create lecture-specific subdirectories
-const ensureLectureDir = (baseDir, courseId, lectureId) => {
-  const lectureDir = path.join(baseDir, String(courseId), String(lectureId));
-  if (!fs.existsSync(lectureDir)) {
-    fs.mkdirSync(lectureDir, { recursive: true });
-  }
-  return lectureDir;
-};
-
-// ==================== CV UPLOAD ====================
-const cvStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, cvDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const filename = `teacher_${Date.now()}${ext}`;
-    cb(null, filename);
-  }
+export const uploadThumbnail = createUpload({
+  field: "thumbnail",
+  folder: () => "thumbnails",
+  prefix: () => "course",
+  extensions: IMAGES,
+  maxSize: 2 * MB,
+  message: "Only JPG, PNG, and WebP images are allowed"
 });
 
-const cvFilter = (req, file, cb) => {
-  const allowedMimes = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Only PDF, DOC, and DOCX files are allowed for CV'), false);
-  }
-};
-
-export const uploadCV = multer({
-  storage: cvStorage,
-  fileFilter: cvFilter,
-  limits: { fileSize: 5 * 1024 * 1024 }
-}).single('cv');
-
-// ==================== THUMBNAIL UPLOAD ====================
-const thumbnailStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, thumbnailsDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const filename = `course_${Date.now()}${ext}`;
-    cb(null, filename);
-  }
+// Lesson uploads run after the lesson has been loaded and its owner verified (req.lesson).
+export const uploadVideo = createUpload({
+  field: "video",
+  folder: (req) => path.join("videos", idSegment(req.lesson.CourseID), idSegment(req.lesson.LessonID)),
+  prefix: () => "lecture",
+  extensions: VIDEOS,
+  maxSize: 500 * MB,
+  message: "Only MP4, WebM, OGG and MOV videos are allowed"
 });
 
-const thumbnailFilter = (req, file, cb) => {
-  const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Only JPG, PNG, and WebP images are allowed'), false);
-  }
-};
-
-export const uploadThumbnail = multer({
-  storage: thumbnailStorage,
-  fileFilter: thumbnailFilter,
-  limits: { fileSize: 2 * 1024 * 1024 }
-}).single('thumbnail');
-
-// ==================== COURSE RESOURCE UPLOAD ====================
-const resourceStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const courseDir = path.join(resourcesDir, req.params.courseId || 'temp');
-    if (!fs.existsSync(courseDir)) {
-      fs.mkdirSync(courseDir, { recursive: true });
-    }
-    cb(null, courseDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const filename = `${Date.now()}${ext}`;
-    cb(null, filename);
-  }
+export const uploadDocument = createUpload({
+  field: "document",
+  folder: (req) => path.join("documents", idSegment(req.lesson.CourseID)),
+  prefix: () => "doc",
+  extensions: [...OFFICE, ".md", ...IMAGES],
+  maxSize: 100 * MB,
+  message: "File type not allowed for course documents"
 });
 
-const resourceFilter = (req, file, cb) => {
-  const allowedMimes = [
-    'application/pdf', 'application/zip', 'image/jpeg', 'image/png',
-    'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  ];
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('File type not allowed for course resources'), false);
-  }
-};
-
-export const uploadResource = multer({
-  storage: resourceStorage,
-  fileFilter: resourceFilter,
-  limits: { fileSize: 50 * 1024 * 1024 }
-}).single('resource');
-
-// ==================== VIDEO LECTURE UPLOAD ====================
-const videoStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const { courseId, lectureId } = req.params;
-    const videoDir = ensureLectureDir(videosDir, courseId, lectureId);
-    cb(null, videoDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const filename = `lecture_${Date.now()}${ext}`;
-    cb(null, filename);
-  }
+export const uploadAssignment = createUpload({
+  field: "submission",
+  folder: (req) => path.join("assignments", idSegment(req.params.assignmentId)),
+  prefix: (req) => req.user?.studentId || "user",
+  extensions: [...OFFICE, ...IMAGES],
+  maxSize: 25 * MB,
+  message: "File type not allowed for submission"
 });
 
-const videoFilter = (req, file, cb) => {
-  const allowedMimes = [
-    'video/mp4', 'video/webm', 'video/ogg', 'video/quicktime',
-    'application/x-mpegURL', 'video/x-msvideo', 'video/x-ms-wmv'
-  ];
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Only video files (MP4, WebM, OGG, MOV, etc.) are allowed'), false);
-  }
-};
-
-export const uploadVideo = multer({
-  storage: videoStorage,
-  fileFilter: videoFilter,
-  limits: { fileSize: 500 * 1024 * 1024 } // 500MB for videos
-}).single('video');
-
-// ==================== COURSE DOCUMENTS UPLOAD (Teacher Notes, Resources) ====================
-const documentStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const { courseId } = req.params;
-    const docDir = ensureCourseDir(documentsDir, courseId);
-    cb(null, docDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const filename = `doc_${Date.now()}${ext}`;
-    cb(null, filename);
-  }
-});
-
-const documentFilter = (req, file, cb) => {
-  const allowedMimes = [
-    'application/pdf', 'application/zip', 'image/jpeg', 'image/png', 'image/webp',
-    'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    'text/plain', 'text/markdown'
-  ];
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('File type not allowed for course documents'), false);
-  }
-};
-
-export const uploadDocument = multer({
-  storage: documentStorage,
-  fileFilter: documentFilter,
-  limits: { fileSize: 100 * 1024 * 1024 } // 100MB for documents
-}).single('document');
-
-// ==================== STUDENT SUBMISSION DOCUMENTS ====================
-const studentSubmissionStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const { courseId, lectureId } = req.params;
-    const submissionDir = ensureLectureDir(documentsDir, courseId, `lecture_${lectureId}_submissions`);
-    cb(null, submissionDir);
-  },
-  filename: (req, file, cb) => {
-    const studentId = req.user?.studentId || 'student';
-    const ext = path.extname(file.originalname);
-    const filename = `student_${studentId}_${Date.now()}${ext}`;
-    cb(null, filename);
-  }
-});
-
-const studentSubmissionFilter = (req, file, cb) => {
-  const allowedMimes = [
-    'application/pdf', 'application/zip', 'text/plain',
-    'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'image/jpeg', 'image/png', 'image/webp'
-  ];
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('File type not allowed for submission'), false);
-  }
-};
-
-export const uploadStudentSubmission = multer({
-  storage: studentSubmissionStorage,
-  fileFilter: studentSubmissionFilter,
-  limits: { fileSize: 50 * 1024 * 1024 }
-}).single('submission');
-
-// ==================== ASSIGNMENT SUBMISSION UPLOAD ====================
-const assignmentStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const submissionDir = path.join(assignmentsDir, req.params.assignmentId || 'temp');
-    if (!fs.existsSync(submissionDir)) {
-      fs.mkdirSync(submissionDir, { recursive: true });
-    }
-    cb(null, submissionDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    const filename = `${req.user?.studentId || 'user'}_${Date.now()}${ext}`;
-    cb(null, filename);
-  }
-});
-
-const assignmentFilter = (req, file, cb) => {
-  const allowedMimes = [
-    'application/pdf', 'application/zip', 'text/plain',
-    'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    'image/jpeg', 'image/png'
-  ];
-  if (allowedMimes.includes(file.mimetype)) {
-    cb(null, true);
-  } else {
-    cb(new Error('File type not allowed for submission'), false);
-  }
-};
-
-export const uploadAssignment = multer({
-  storage: assignmentStorage,
-  fileFilter: assignmentFilter,
-  limits: { fileSize: 25 * 1024 * 1024 }
-}).single('submission');
-
-// ==================== UTILITY FUNCTIONS ====================
-export const deleteFile = (filePath) => {
+// Maps a stored URL ("/uploads/..." or an older absolute one) to its path on disk, or null if it is not an upload.
+export const resolveUpload = (url) => {
+  const match = /^(?:https?:\/\/[^/]+)?\/uploads\/([^?#]+)/i.exec(url || "");
+  if (!match) return null;
+  let relative;
   try {
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
-      return true;
-    }
-  } catch (err) {
-    console.error('Error deleting file:', err);
+    relative = decodeURIComponent(match[1]);
+  } catch {
+    return null;
   }
-  return false;
+  const resolved = path.resolve(uploadsDir, relative);
+  return resolved.startsWith(uploadsDir + path.sep) ? resolved : null;
 };
 
-// Get file URL
-export const getFileUrl = (req, filename) => {
-  const forwardedProto = req.headers['x-forwarded-proto'];
-  const protocol = (forwardedProto ? forwardedProto.split(',')[0] : req.protocol) || 'http';
-  return `${protocol}://${req.get('host')}/uploads/${filename}`;
+export const deleteFile = (filePath) => {
+  if (!filePath) return false;
+  try {
+    fs.unlinkSync(filePath);
+    return true;
+  } catch (err) {
+    if (err.code !== "ENOENT") console.error("Error deleting file:", err.message);
+    return false;
+  }
 };
 
-export default {
-  uploadCV,
-  uploadThumbnail,
-  uploadResource,
-  uploadVideo,
-  uploadDocument,
-  uploadStudentSubmission,
-  uploadAssignment,
-  deleteFile,
-  getFileUrl,
-  uploadsDir,
-  cvDir,
-  resourcesDir,
-  thumbnailsDir,
-  assignmentsDir,
-  videosDir,
-  documentsDir,
-  ensureCourseDir,
-  ensureLectureDir
+// Deletes a folder below uploads, for example removeUploadFolder("videos", courseId).
+export const removeUploadFolder = async (...segments) => {
+  try {
+    await fs.promises.rm(path.join(uploadsDir, ...segments.map(String)), { recursive: true, force: true });
+  } catch (err) {
+    console.error("Error deleting folder:", err.message);
+  }
 };

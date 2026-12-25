@@ -1,111 +1,188 @@
-import axios from './http';
+import http from './http';
 
-// ============ AUTH API ============
+const toFormData = (field, file) => {
+  const formData = new FormData();
+  formData.append(field, file);
+  return formData;
+};
+
+const uploadFile = (url, field, file, onProgress) =>
+  http.post(url, toFormData(field, file), {
+    onUploadProgress: ({ loaded, total }) => {
+      if (onProgress && total) onProgress(Math.round((loaded / total) * 100));
+    },
+  });
+
+const getFile = (url) => http.get(url, { responseType: 'blob' });
+
 export const authAPI = {
-  // Student
-  registerStudent: (data) => axios.post('/auth/student/register', data),
-  loginStudent: (data) => axios.post('/auth/student/login', data),
-  
-  // Teacher
-  registerTeacher: (data) => axios.post('/auth/teacher/register', data),
-  loginTeacher: (data) => axios.post('/auth/teacher/login', data),
-  
-  // Admin
-  loginAdmin: (data) => axios.post('/auth/admin/login', data),
+  registerStudent: (data) => http.post('/auth/student/register', data),
+  loginStudent: (data) => http.post('/auth/student/login', data),
+  /** Pass FormData to include the optional `cv` file. */
+  registerTeacher: (data) => http.post('/auth/teacher/register', data),
+  loginTeacher: (data) => http.post('/auth/teacher/login', data),
+  registerAdmin: (data) => http.post('/auth/admin/register', data),
+  loginAdmin: (data) => http.post('/auth/admin/login', data),
 };
 
-// ============ COURSES API ============
 export const coursesAPI = {
-  getAllCourses: () => axios.get('/courses'),
-  getCourseById: (id) => axios.get(`/courses/${id}`),
-  createCourse: (data) => axios.post('/courses', data),
-  updateCourse: (id, data) => axios.put(`/courses/${id}`, data),
-  publishCourse: (id) => axios.put(`/courses/${id}`, { status: 'Published' }),
-  deleteCourse: (id) => axios.delete(`/courses/${id}`),
-  getTeacherCourses: () => axios.get('/courses/teacher/my-courses'),
-  createSection: (courseId, data) => axios.post(`/courses/${courseId}/sections`, data),
-  getSections: (courseId) => axios.get(`/courses/${courseId}/sections`),
+  /** `params`: { search, category, level } */
+  getAllCourses: (params) => http.get('/courses', { params }),
+  getCourseById: (courseId) => http.get(`/courses/${courseId}`),
+  getTeacherCourses: () => http.get('/courses/teacher/my-courses'),
+  getStudentCourses: () => http.get('/courses/student/my-courses'),
+  createCourse: (data) => http.post('/courses', data),
+  updateCourse: (courseId, data) => http.put(`/courses/${courseId}`, data),
+  publishCourse: (courseId) => http.put(`/courses/${courseId}`, { Status: 'Published' }),
+  unpublishCourse: (courseId) => http.put(`/courses/${courseId}`, { Status: 'Draft' }),
+  deleteCourse: (courseId) => http.delete(`/courses/${courseId}`),
+  uploadThumbnail: (courseId, file, onProgress) =>
+    uploadFile(`/courses/${courseId}/thumbnail`, 'thumbnail', file, onProgress),
+
+  getSections: (courseId) => http.get(`/courses/${courseId}/sections`),
+  createSection: (courseId, data) => http.post(`/courses/${courseId}/sections`, data),
+  updateSection: (courseId, sectionId, data) => http.put(`/courses/${courseId}/sections/${sectionId}`, data),
+  deleteSection: (courseId, sectionId) => http.delete(`/courses/${courseId}/sections/${sectionId}`),
 };
 
-// ============ LESSONS API ============
 export const lessonsAPI = {
-  getCourseLessons: (courseId) => axios.get(`/courses/${courseId}/lessons`),
-  getLessonById: (courseId, lessonId) => axios.get(`/courses/${courseId}/lessons/${lessonId}`),
-  // Create lesson under a specific section (server route: /sections/:sectionId/lessons)
-  createLesson: (sectionId, data) => axios.post(`/sections/${sectionId}/lessons`, data),
-  updateLesson: (sectionId, lessonId, data) => axios.put(`/sections/${sectionId}/lessons/${lessonId}`, data),
-  deleteLesson: (sectionId, lessonId) => axios.delete(`/sections/${sectionId}/lessons/${lessonId}`),
+  getCourseLessons: (courseId) => http.get(`/courses/${courseId}/lessons`),
+  getSectionLessons: (sectionId) => http.get(`/sections/${sectionId}/lessons`),
+  getLessonById: (courseId, lessonId) => http.get(`/courses/${courseId}/lessons/${lessonId}`),
+  createLesson: (sectionId, data) => http.post(`/sections/${sectionId}/lessons`, data),
+  updateLesson: (sectionId, lessonId, data) => http.put(`/sections/${sectionId}/lessons/${lessonId}`, data),
+  deleteLesson: (sectionId, lessonId) => http.delete(`/sections/${sectionId}/lessons/${lessonId}`),
+
+  getVideos: (sectionId, lessonId) => http.get(`/sections/${sectionId}/lessons/${lessonId}/videos`),
+  uploadVideo: (sectionId, lessonId, file, onProgress) =>
+    uploadFile(`/sections/${sectionId}/lessons/${lessonId}/videos/upload`, 'video', file, onProgress),
+  deleteVideo: (sectionId, lessonId, videoId) =>
+    http.delete(`/sections/${sectionId}/lessons/${lessonId}/videos/${encodeURIComponent(videoId)}`),
+  getDocuments: (sectionId, lessonId) => http.get(`/sections/${sectionId}/lessons/${lessonId}/documents`),
+  uploadDocument: (sectionId, lessonId, file, onProgress) =>
+    uploadFile(`/sections/${sectionId}/lessons/${lessonId}/documents/upload`, 'document', file, onProgress),
+  deleteDocument: (sectionId, lessonId, docId) =>
+    http.delete(`/sections/${sectionId}/lessons/${lessonId}/documents/${encodeURIComponent(docId)}`),
+
+  /** `data`: any of { Completed, LastPosition, TimeSpent } */
+  updateProgress: (courseId, lessonId, data) =>
+    http.put(`/courses/${courseId}/lessons/${lessonId}/progress`, data),
+
+  getNotes: (courseId, lessonId) => http.get(`/courses/${courseId}/lessons/${lessonId}/notes`),
+  /** `data`: { Content, VideoTimestamp? } */
+  createNote: (courseId, lessonId, data) => http.post(`/courses/${courseId}/lessons/${lessonId}/notes`, data),
+  updateNote: (courseId, lessonId, noteId, data) =>
+    http.put(`/courses/${courseId}/lessons/${lessonId}/notes/${noteId}`, data),
+  deleteNote: (courseId, lessonId, noteId) =>
+    http.delete(`/courses/${courseId}/lessons/${lessonId}/notes/${noteId}`),
 };
 
-// ============ MODULES API ============
-export const modulesAPI = {
-  getCourseModules: (courseId) => axios.get(`/courses/${courseId}/modules`),
-  createModule: (courseId, data) => axios.post(`/courses/${courseId}/modules`, data),
-  updateModule: (moduleId, data) => axios.put(`/modules/${moduleId}`, data),
-  deleteModule: (moduleId) => axios.delete(`/modules/${moduleId}`),
-};
-
-// ============ QUIZZES API ============
 export const quizzesAPI = {
-  getCourseQuizzes: (courseId) => axios.get(`/courses/${courseId}/quizzes`),
-  getQuizById: (quizId) => axios.get(`/quizzes/${quizId}`),
-  createQuiz: (courseId, data) => axios.post(`/courses/${courseId}/quizzes`, data),
-  updateQuiz: (quizId, data) => axios.put(`/quizzes/${quizId}`, data),
-  deleteQuiz: (quizId) => axios.delete(`/quizzes/${quizId}`),
-  submitQuiz: (quizId, answers) => axios.post(`/quizzes/${quizId}/submit`, { answers }),
+  getCourseQuizzes: (courseId) => http.get(`/courses/${courseId}/quizzes`),
+  getQuizById: (quizId) => http.get(`/quizzes/${quizId}`),
+  createQuiz: (courseId, data) => http.post(`/courses/${courseId}/quizzes`, data),
+  updateQuiz: (quizId, data) => http.put(`/quizzes/${quizId}`, data),
+  deleteQuiz: (quizId) => http.delete(`/quizzes/${quizId}`),
+  /** `answers`: { [QuestionID]: 'A' | 'B' | 'C' | 'D' } */
+  submitQuiz: (quizId, answers) => http.post(`/quizzes/${quizId}/submit`, { answers }),
+  getAttempts: (quizId) => http.get(`/quizzes/${quizId}/attempts`),
 };
 
-// ============ ASSIGNMENTS API ============
-export const assignmentsAPI = {
-  getCourseAssignments: (courseId) => axios.get(`/courses/${courseId}/assignments`),
-  createAssignment: (courseId, data) => axios.post(`/courses/${courseId}/assignments`, data),
-  updateAssignment: (assignmentId, data) => axios.put(`/assignments/${assignmentId}`, data),
-  deleteAssignment: (assignmentId) => axios.delete(`/assignments/${assignmentId}`),
-  submitAssignment: (assignmentId, data) => axios.post(`/assignments/${assignmentId}/submit`, data),
-};
-
-// ============ QUESTIONS API ============
 export const questionsAPI = {
-  // Get questions for a quiz
-  getQuizQuestions: (courseId, quizId) => axios.get(`/courses/${courseId}/quizzes/${quizId}/questions`),
-  
-  // Create a new question for a quiz
-  createQuestion: (courseId, quizId, data) => axios.post(`/courses/${courseId}/quizzes/${quizId}/questions`, data),
-  
-  // Update a question
-  updateQuestion: (courseId, questionId, data) => axios.put(`/courses/${courseId}/questions/${questionId}`, data),
-  
-  // Delete a question
-  deleteQuestion: (courseId, questionId) => axios.delete(`/courses/${courseId}/questions/${questionId}`),
-  
-  // Get questions with answer key (teacher view)
-  getQuestionsWithAnswerKey: (courseId, quizId) => axios.get(`/courses/${courseId}/quizzes/${quizId}/questions/answer-key`),
+  getQuizQuestions: (courseId, quizId) => http.get(`/courses/${courseId}/quizzes/${quizId}/questions`),
+  getQuestionsWithAnswerKey: (courseId, quizId) =>
+    http.get(`/courses/${courseId}/quizzes/${quizId}/questions/answer-key`),
+  getQuestionStats: (courseId, quizId) => http.get(`/courses/${courseId}/quizzes/${quizId}/questions/stats`),
+  getQuestion: (courseId, questionId) => http.get(`/courses/${courseId}/questions/${questionId}`),
+  createQuestion: (courseId, quizId, data) =>
+    http.post(`/courses/${courseId}/quizzes/${quizId}/questions`, data),
+  bulkCreateQuestions: (courseId, quizId, data) =>
+    http.post(`/courses/${courseId}/quizzes/${quizId}/questions/bulk`, data),
+  updateQuestion: (courseId, questionId, data) => http.put(`/courses/${courseId}/questions/${questionId}`, data),
+  deleteQuestion: (courseId, questionId) => http.delete(`/courses/${courseId}/questions/${questionId}`),
 };
 
-// ============ ENROLLMENTS API ============
+export const assignmentsAPI = {
+  getCourseAssignments: (courseId) => http.get(`/courses/${courseId}/assignments`),
+  getAssignmentById: (assignmentId) => http.get(`/assignments/${assignmentId}`),
+  getAssignmentStats: (assignmentId) => http.get(`/assignments/${assignmentId}/stats`),
+  createAssignment: (courseId, data) => http.post(`/courses/${courseId}/assignments`, data),
+  updateAssignment: (assignmentId, data) => http.put(`/assignments/${assignmentId}`, data),
+  deleteAssignment: (assignmentId) => http.delete(`/assignments/${assignmentId}`),
+  /** Pass FormData with a `submission` file, or { SubmissionText, SubmissionLink }. */
+  submitAssignment: (assignmentId, data) => http.post(`/assignments/${assignmentId}/submit`, data),
+  getSubmissions: (assignmentId) => http.get(`/assignments/${assignmentId}/submissions`),
+  getSubmissionById: (submissionId) => http.get(`/assignments/submissions/${submissionId}`),
+  getSubmissionFile: (submissionId) => getFile(`/assignments/submissions/${submissionId}/file`),
+  /** `data`: { MarksObtained, Feedback } */
+  gradeSubmission: (submissionId, data) => http.put(`/assignments/submissions/${submissionId}/grade`, data),
+};
+
 export const enrollmentsAPI = {
-  // Server route expects POST /enrollments/courses/:courseId
-  enrollInCourse: (courseId) => axios.post(`/enrollments/courses/${courseId}`),
-  getMyEnrollments: () => axios.get('/enrollments/my-enrollments'),
-  getEnrollmentProgress: (enrollmentId) => axios.get(`/enrollments/${enrollmentId}/progress`),
-  updateProgress: (enrollmentId, data) => axios.put(`/enrollments/${enrollmentId}/progress`, data),
+  enrollInCourse: (courseId) => http.post(`/enrollments/courses/${courseId}`),
+  getMyEnrollments: () => http.get('/enrollments/my-enrollments'),
+  getEnrollmentById: (enrollmentId) => http.get(`/enrollments/${enrollmentId}`),
+  getEnrollmentProgress: (enrollmentId) => http.get(`/enrollments/${enrollmentId}/progress`),
+  unenroll: (enrollmentId) => http.delete(`/enrollments/${enrollmentId}`),
+  getCourseStudents: (courseId) => http.get(`/enrollments/courses/${courseId}/students`),
+  getCourseStats: (courseId) => http.get(`/enrollments/courses/${courseId}/stats`),
+  issueCertificate: (enrollmentId) => http.post(`/enrollments/${enrollmentId}/certificate`),
 };
 
-// ============ ADMIN API ============
-export const adminAPI = {
-  getPendingTeachers: () => axios.get('/admin/teachers/pending'),
-  getAllTeachers: () => axios.get('/admin/teachers'),
-  approveTeacher: (teacherId) => axios.patch(`/admin/teachers/${teacherId}/approve`),
-  rejectTeacher: (teacherId) => axios.patch(`/admin/teachers/${teacherId}/reject`),
-  getStatistics: () => axios.get('/admin/statistics'),
+export const progressAPI = {
+  getCourseProgress: (courseId) => http.get(`/progress/course/${courseId}`),
+  getStudentAnalytics: () => http.get('/progress/student/analytics'),
+  getInstructorAnalytics: () => http.get('/progress/instructor/analytics'),
+  getCourseEnrollmentProgress: (courseId) => http.get(`/progress/course/${courseId}/enrollments`),
 };
 
-// ============ TEACHER API ============
+export const activityAPI = {
+  getMyActivities: () => http.get('/activities/student/activities'),
+  getMySummary: () => http.get('/activities/student/activity-summary'),
+  getCourseActivities: (courseId) => http.get(`/activities/courses/${courseId}/activities`),
+  getCourseActivityStats: (courseId) => http.get(`/activities/courses/${courseId}/activities/stats`),
+  logActivity: (courseId, data) => http.post(`/activities/courses/${courseId}/activities/log`, data),
+  getLessonHistory: (courseId, lessonId) =>
+    http.get(`/activities/courses/${courseId}/lessons/${lessonId}/activity-history`),
+  getClassActivity: (courseId) => http.get(`/activities/courses/${courseId}/class-activity`),
+  deleteActivity: (logId) => http.delete(`/activities/${logId}`),
+};
+
+export const studentAPI = {
+  getProfile: () => http.get('/student/profile'),
+  updateProfile: (data) => http.put('/student/profile', data),
+  /** `data`: { currentPassword, newPassword } */
+  changePassword: (data) => http.put('/student/password', data),
+  getCourses: () => http.get('/student/courses'),
+  getProgress: () => http.get('/student/progress'),
+  getCertificates: () => http.get('/student/certificates'),
+  getActivity: () => http.get('/student/activity'),
+};
+
 export const teacherAPI = {
-  uploadCV: (formData) => axios.post('/teacher/cv/upload', formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
-  }),
-  getCV: (teacherId) => axios.get(`/teacher/cv/${teacherId}`),
+  getProfile: () => http.get('/teacher/profile'),
+  updateProfile: (data) => http.put('/teacher/profile', data),
+  /** `data`: { currentPassword, newPassword } */
+  changePassword: (data) => http.put('/teacher/password', data),
+  uploadCV: (file, onProgress) => uploadFile('/teacher/cv/upload', 'cv', file, onProgress),
+  getCV: (teacherId) => http.get(`/teacher/cv/${teacherId}`),
+  getCVFile: () => getFile('/teacher/cv/file'),
+  getCourses: () => http.get('/teacher/courses'),
+  getStats: () => http.get('/teacher/stats'),
+  getEnrollments: () => http.get('/teacher/enrollments'),
+};
+
+export const adminAPI = {
+  getStatistics: () => http.get('/admin/statistics'),
+  getAllTeachers: () => http.get('/admin/teachers'),
+  getPendingTeachers: () => http.get('/admin/teachers/pending'),
+  getTeacherDetails: (teacherId) => http.get(`/admin/teachers/${teacherId}/details`),
+  getTeacherCVFile: (teacherId) => getFile(`/admin/teachers/${teacherId}/cv/file`),
+  approveTeacher: (teacherId) => http.patch(`/admin/teachers/${teacherId}/approve`),
+  rejectTeacher: (teacherId, reason) => http.patch(`/admin/teachers/${teacherId}/reject`, { reason }),
+  getAllStudents: () => http.get('/admin/students'),
+  getStudentDetails: (studentId) => http.get(`/admin/students/${studentId}/details`),
+  /** `status`: 'Active' | 'Blocked' */
+  setStudentStatus: (studentId, status) => http.patch(`/admin/students/${studentId}/status`, { status }),
+  getAllCourses: () => http.get('/admin/courses'),
 };
