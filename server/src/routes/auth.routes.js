@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { uploadCV } from "../utils/fileUpload.js";
+import { isAuth, isAdmin } from "../middleware/auth.js";
 import {
   registerStudent,
   loginStudent,
@@ -20,7 +21,8 @@ router.post("/teacher/register", uploadCV, registerTeacher);
 router.post("/teacher/login", loginTeacher);
 
 // Admin routes
-router.post("/admin/register", registerAdmin);
+// Only an existing admin can create another admin
+router.post("/admin/register", isAuth, isAdmin, registerAdmin);
 router.post("/admin/login", loginAdmin);
 
 export default router;
