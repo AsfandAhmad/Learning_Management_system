@@ -1,5 +1,11 @@
+import process from 'node:process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
+
+const apiServer = {
+  target: process.env.API_PROXY_TARGET || 'http://localhost:5000',
+  changeOrigin: true,
+}
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -7,11 +13,8 @@ export default defineConfig({
   server: {
     port: 3000,
     proxy: {
-      '/api': {
-        target: 'http://localhost:5000',
-        changeOrigin: true,
-        rewrite: (path) => path,
-      },
+      '/api': apiServer,
+      '/uploads': apiServer,
     },
   },
 })
