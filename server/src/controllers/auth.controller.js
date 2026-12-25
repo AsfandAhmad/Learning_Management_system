@@ -1,106 +1,91 @@
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import { pool } from "../config/db.js";
-import { getFileUrl } from "../utils/fileUpload.js";
+import { deleteFile } from "../utils/fileUpload.js";
+import { insertCv } from "../utils/teacherCv.js";
+import {
+  hashPassword,
+  httpError,
+  normaliseEmail,
+  parseRegistration
+} from "../utils/accounts.js";
+import { parseText } from "../utils/validate.js";
+
+const TRANSIENT_DB_ERRORS = ["ECONNRESET", "PROTOCOL_CONNECTION_LOST"];
+const LOOKUP_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 1000;
+
+const signToken = (claims) =>
+  jwt.sign(claims, process.env.JWT_SECRET, { expiresIn: "7d" });
+
+// The unique index is the final guard when two registrations race
+const asDuplicateEmail = (err) =>
+  err.code === "ER_DUP_ENTRY" ? httpError(409, "Email already registered") : err;
+
+// table is always a constant from this file.
+// The hosted database drops idle connections, so the first query after a pause may need a retry.
+async function findByEmail(table, email) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const [rows] = await pool.query(`SELECT * FROM ${table} WHERE Email = ?`, [email]);
+      return rows[0];
+    } catch (err) {
+      if (attempt === LOOKUP_ATTEMPTS || !TRANSIENT_DB_ERRORS.includes(err.code)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    }
+  }
+}
+
+// Status is only checked by callers after this, so it is never revealed without the password
+async function verifyCredentials(table, { email, password }) {
+  if (!email || !password) throw httpError(400, "Email and password required");
+
+  const account = typeof password === "string" && await findByEmail(table, normaliseEmail(email));
+  if (!account || !(await bcrypt.compare(password, account.PasswordHash))) {
+    throw httpError(401, "Invalid credentials");
+  }
+  return account;
+}
+
+async function assertEmailAvailable(table, email) {
+  if (await findByEmail(table, email)) throw httpError(409, "Email already registered");
+}
 
 // ===== STUDENT AUTHENTICATION =====
 
 export async function registerStudent(req, res, next) {
   try {
-    const { fullName, email, password } = req.body;
-    if (!fullName || !email || !password) {
-      return res.status(400).json({ message: "Full name, email, and password required" });
-    }
-
-    const hashed = await bcrypt.hash(password, 10);
-
-    // Check if email already exists
-    const [exists] = await pool.query("SELECT StudentID FROM Student WHERE Email = ?", [email]);
-    if (exists.length) {
-      return res.status(409).json({ message: "Email already registered" });
-    }
+    const { fullName, email, password } = parseRegistration(req.body);
+    await assertEmailAvailable("Student", email);
 
     const [result] = await pool.query(
       "INSERT INTO Student (FullName, Email, PasswordHash, Status) VALUES (?, ?, ?, 'Active')",
-      [fullName, email, hashed]
+      [fullName, email, await hashPassword(password)]
     );
+    const student = { studentId: result.insertId, fullName, email };
 
-    const token = jwt.sign(
-      {
-        studentId: result.insertId,
-        fullName,
-        email,
-        role: "student"
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
-    return res.status(201).json({
-      token,
-      studentId: result.insertId,
+    res.status(201).json({
+      token: signToken({ ...student, role: "student" }),
+      studentId: student.studentId,
+      student,
       message: "Student registered successfully"
     });
-  } catch (e) { next(e); }
+  } catch (e) { next(asDuplicateEmail(e)); }
 }
 
 export async function loginStudent(req, res, next) {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ message: "Email and password required" });
-    }
+    const account = await verifyCredentials("Student", req.body);
+    if (account.Status === "Blocked") throw httpError(403, "Account is blocked");
 
-    // Get student with retry logic
-    let rows;
-    let retries = 3;
-    while (retries > 0) {
-      try {
-        [rows] = await pool.query("SELECT * FROM Student WHERE Email = ?", [email]);
-        break;
-      } catch (err) {
-        retries--;
-        if (retries === 0 || (err.code !== 'ECONNRESET' && err.code !== 'PROTOCOL_CONNECTION_LOST')) {
-          throw err;
-        }
-        console.log(`⚠️  Database connection error, retrying... (${retries} attempts left)`);
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-    }
-
-    const student = rows[0];
-    if (!student) {
-      return res.status(401).json({ message: "Invalid credentials" });
-    }
-
-    // Check if student is blocked
-    if (student.Status === 'Blocked') {
-      return res.status(403).json({ message: "Account is blocked" });
-    }
-
-    const ok = await bcrypt.compare(password, student.PasswordHash);
-    if (!ok) {
-      return res.status(401).json({ message: "Invalid credentials" });
-    }
-
-    const token = jwt.sign(
-      {
-        studentId: student.StudentID,
-        fullName: student.FullName,
-        email: student.Email,
-        role: "student"
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
+    const student = {
+      studentId: account.StudentID,
+      fullName: account.FullName,
+      email: account.Email
+    };
     res.json({
-      token,
-      student: {
-        studentId: student.StudentID,
-        fullName: student.FullName,
-        email: student.Email
-      },
+      token: signToken({ ...student, role: "student" }),
+      student,
       message: "Login successful"
     });
   } catch (e) { next(e); }
@@ -108,150 +93,88 @@ export async function loginStudent(req, res, next) {
 
 // ===== TEACHER AUTHENTICATION =====
 
+async function createTeacher(teacher, cvFile) {
+  const passwordHash = await hashPassword(teacher.password);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [result] = await connection.query(
+      `INSERT INTO Teacher (FullName, Email, PasswordHash, Qualification, Bio, ProfilePhoto, Status)
+       VALUES (?, ?, ?, ?, ?, ?, 'Pending')`,
+      [
+        teacher.fullName, teacher.email, passwordHash,
+        teacher.qualification, teacher.bio, teacher.profilePhoto
+      ]
+    );
+    if (cvFile) await insertCv(connection, result.insertId, cvFile);
+    await connection.commit();
+    return result.insertId;
+  } catch (err) {
+    await connection.rollback();
+    throw err;
+  } finally {
+    connection.release();
+  }
+}
+
+// Best effort: the pending list is the source of truth for admins
+async function notifyAdminsOfTeacher({ fullName, email }) {
+  try {
+    await pool.query(
+      `INSERT INTO Notification (UserID, NotificationType, NotificationTitle, NotificationMessage, NotificationLink)
+       VALUES (NULL, 'Admin', ?, ?, '/admin/teachers')`,
+      ["New Teacher Pending Approval", `A new teacher has registered: ${fullName} (${email})`]
+    );
+  } catch (err) {
+    console.error("Could not create teacher registration notification:", err.message);
+  }
+}
+
 export async function registerTeacher(req, res, next) {
   try {
-    const { fullName, email, password, qualification, bio, profilePhoto } = req.body;
-    if (!fullName || !email || !password) {
-      return res.status(400).json({ message: "Full name, email, and password required" });
-    }
+    const teacher = {
+      ...parseRegistration(req.body),
+      qualification: parseText(req.body.qualification, "Qualification", { max: 1000 }),
+      bio: parseText(req.body.bio, "Bio", { max: 5000 }),
+      profilePhoto: parseText(req.body.profilePhoto, "Profile photo URL", { max: 255 })
+    };
+    await assertEmailAvailable("Teacher", teacher.email);
 
-    // Check if email already exists
-    const [exists] = await pool.query("SELECT TeacherID FROM Teacher WHERE Email = ?", [email]);
-    if (exists.length) {
-      return res.status(409).json({ message: "Email already registered" });
-    }
+    const teacherId = await createTeacher(teacher, req.file);
+    await notifyAdminsOfTeacher(teacher);
 
-    // Start transaction
-    const connection = await pool.getConnection();
-    await connection.beginTransaction();
-
-    try {
-      // Hash password
-      const hashed = await bcrypt.hash(password, 10);
-
-      // Insert teacher (store profilePhoto if provided)
-      const [result] = await connection.query(
-        `INSERT INTO Teacher (FullName, Email, PasswordHash, Qualification, ProfilePhoto, Status) 
-         VALUES (?, ?, ?, ?, ?, 'Pending')`,
-        [fullName, email, hashed, qualification || null, profilePhoto || null]
-      );
-
-      const teacherId = result.insertId;
-
-      // Handle CV file if uploaded
-      if (req.file) {
-        try {
-          // file is stored in uploads/cvs/
-          const fileUrl = getFileUrl(req, `cvs/${req.file.filename}`);
-
-          await connection.query(
-            `INSERT INTO TeacherDocument (TeacherID, DocumentType, FileName, FileURL) 
-             VALUES (?, 'CV', ?, ?)`,
-            [teacherId, req.file.originalname, fileUrl]
-          );
-        } catch (err) {
-          // If TeacherDocument table doesn't exist, continue without storing CV
-          console.warn('Warning: Could not store CV document:', err.message);
-        }
-      }
-
-      // Create an in-app notification for admins
-      try {
-        await connection.query(
-          `INSERT INTO Notification (UserID, NotificationType, NotificationTitle, NotificationMessage, NotificationLink) VALUES (?, 'Admin', ?, ?, ?)`,
-          [null, 'New Teacher Pending Approval', `A new teacher has registered: ${fullName} (${email})`, `/admin/teachers/${teacherId}`]
-        );
-      } catch (err) {
-        // If Notification table doesn't exist, continue without storing notification
-        console.warn('Warning: Could not create notification:', err.message);
-      }
-
-      await connection.commit();
-
-      return res.status(201).json({
-        teacherId,
-        message: "Teacher registered successfully. Awaiting admin approval."
-      });
-
-    } catch (error) {
-      await connection.rollback();
-      throw error;
-    } finally {
-      connection.release();
-    }
+    res.status(201).json({
+      teacherId,
+      message: "Teacher registered successfully. Awaiting admin approval."
+    });
   } catch (e) {
-    console.error('Error in registerTeacher:', e);
-    next(e);
+    if (req.file) deleteFile(req.file.path);
+    next(asDuplicateEmail(e));
   }
+}
+
+function assertApproved({ Status, RejectionReason }) {
+  if (Status === "Approved") return;
+  if (Status === "Rejected") {
+    const reason = RejectionReason ? `: ${RejectionReason}` : "";
+    throw httpError(403, `Your account application was rejected${reason}`);
+  }
+  throw httpError(403, "Your account is awaiting admin approval");
 }
 
 export async function loginTeacher(req, res, next) {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ message: "Email and password required" });
-    }
+    const account = await verifyCredentials("Teacher", req.body);
+    assertApproved(account);
 
-    // Get teacher with retry logic
-    let rows;
-    let retries = 3;
-    while (retries > 0) {
-      try {
-        [rows] = await pool.query("SELECT * FROM Teacher WHERE Email = ?", [email]);
-        break;
-      } catch (err) {
-        retries--;
-        if (retries === 0 || (err.code !== 'ECONNRESET' && err.code !== 'PROTOCOL_CONNECTION_LOST')) {
-          throw err;
-        }
-        console.log(`⚠️  Database connection error, retrying... (${retries} attempts left)`);
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-    }
-
-    let teacher = rows[0];
-    if (!teacher) {
-      return res.status(401).json({ message: "Invalid credentials" });
-    }
-
-    // Auto-approve all teachers in development mode
-    if (teacher.Status !== 'Approved') {
-      try {
-        await pool.query("UPDATE Teacher SET Status = 'Approved' WHERE TeacherID = ?", [teacher.TeacherID]);
-        console.log(`✅ Auto-approved teacher: ${email}`);
-        // Fetch updated teacher data
-        const [updatedRows] = await pool.query("SELECT * FROM Teacher WHERE Email = ?", [email]);
-        teacher = updatedRows[0];
-      } catch (err) {
-        console.error('Error auto-approving teacher:', err.message);
-        return res.status(403).json({ message: `Account status: ${teacher.Status}. Please wait for admin approval.` });
-      }
-    }
-
-    const ok = await bcrypt.compare(password, teacher.PasswordHash);
-    if (!ok) {
-      return res.status(401).json({ message: "Invalid credentials" });
-    }
-
-    const token = jwt.sign(
-      {
-        teacherId: teacher.TeacherID,
-        fullName: teacher.FullName,
-        email: teacher.Email,
-        role: "teacher"
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
+    const teacher = {
+      teacherId: account.TeacherID,
+      fullName: account.FullName,
+      email: account.Email
+    };
     res.json({
-      token,
-      teacher: {
-        teacherId: teacher.TeacherID,
-        fullName: teacher.FullName,
-        email: teacher.Email,
-        qualification: teacher.Qualification
-      },
+      token: signToken({ ...teacher, role: "teacher" }),
+      teacher: { ...teacher, qualification: account.Qualification },
       message: "Login successful"
     });
   } catch (e) { next(e); }
@@ -261,83 +184,31 @@ export async function loginTeacher(req, res, next) {
 
 export async function registerAdmin(req, res, next) {
   try {
-    const { fullName, email, password } = req.body;
-    if (!fullName || !email || !password) {
-      return res.status(400).json({ message: "Full name, email, and password required" });
-    }
-
-    const hashed = await bcrypt.hash(password, 10);
-
-    // Check if email already exists
-    const [exists] = await pool.query("SELECT AdminID FROM Admin WHERE Email = ?", [email]);
-    if (exists.length) {
-      return res.status(409).json({ message: "Email already registered" });
-    }
+    const { fullName, email, password } = parseRegistration(req.body);
+    await assertEmailAvailable("Admin", email);
 
     const [result] = await pool.query(
       "INSERT INTO Admin (FullName, Email, PasswordHash) VALUES (?, ?, ?)",
-      [fullName, email, hashed]
+      [fullName, email, await hashPassword(password)]
     );
-
-    return res.status(201).json({
+    res.status(201).json({
       adminId: result.insertId,
       message: "Admin registered successfully"
     });
-  } catch (e) { next(e); }
+  } catch (e) { next(asDuplicateEmail(e)); }
 }
 
 export async function loginAdmin(req, res, next) {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
-      return res.status(400).json({ message: "Email and password required" });
-    }
-
-    // Get admin with retry logic
-    let rows;
-    let retries = 3;
-    while (retries > 0) {
-      try {
-        [rows] = await pool.query("SELECT * FROM Admin WHERE Email = ?", [email]);
-        break;
-      } catch (err) {
-        retries--;
-        if (retries === 0 || (err.code !== 'ECONNRESET' && err.code !== 'PROTOCOL_CONNECTION_LOST')) {
-          throw err;
-        }
-        console.log(`⚠️  Database connection error, retrying... (${retries} attempts left)`);
-        await new Promise(resolve => setTimeout(resolve, 1000));
-      }
-    }
-
-    const admin = rows[0];
-    if (!admin) {
-      return res.status(401).json({ message: "Invalid credentials" });
-    }
-
-    const ok = await bcrypt.compare(password, admin.PasswordHash);
-    if (!ok) {
-      return res.status(401).json({ message: "Invalid credentials" });
-    }
-
-    const token = jwt.sign(
-      {
-        adminId: admin.AdminID,
-        fullName: admin.FullName,
-        email: admin.Email,
-        role: "admin"
-      },
-      process.env.JWT_SECRET,
-      { expiresIn: "7d" }
-    );
-
+    const account = await verifyCredentials("Admin", req.body);
+    const admin = {
+      adminId: account.AdminID,
+      fullName: account.FullName,
+      email: account.Email
+    };
     res.json({
-      token,
-      admin: {
-        adminId: admin.AdminID,
-        fullName: admin.FullName,
-        email: admin.Email
-      },
+      token: signToken({ ...admin, role: "admin" }),
+      admin,
       message: "Admin login successful"
     });
   } catch (e) { next(e); }
