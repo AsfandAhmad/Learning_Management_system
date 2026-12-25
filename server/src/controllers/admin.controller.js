@@ -1,410 +1,298 @@
 import { pool } from "../config/db.js";
+import { httpError } from "../utils/accounts.js";
+import { adminCvUrl, findCv, sendCv, withCvLinks } from "../utils/teacherCv.js";
+import { parseText } from "../utils/validate.js";
+
+const TEACHER_STATUSES = ["Pending", "Approved", "Rejected"];
+const STUDENT_STATUSES = ["Active", "Blocked"];
+const COURSE_STATUSES = ["Published", "Draft", "Rejected"];
+
+// Returns the canonical status, or null when no filter was requested
+function parseStatusFilter(value, allowed) {
+  if (value === undefined || value === "") return null;
+  const status = allowed.find((s) => s.toLowerCase() === String(value).toLowerCase());
+  if (!status) throw httpError(400, `Invalid status. Must be one of: ${allowed.join(", ")}`);
+  return status;
+}
+
+const teacherSummary = (teacher, status) => ({
+  teacherId: teacher.TeacherID,
+  fullName: teacher.FullName,
+  email: teacher.Email,
+  status
+});
+
+async function findTeacher(teacherId) {
+  const [[teacher]] = await pool.query(
+    `SELECT TeacherID, FullName, Email, Qualification, Bio, Status, CreatedAt, ProfilePhoto,
+            ApprovedAt, RejectedAt, RejectionReason
+     FROM Teacher WHERE TeacherID = ?`,
+    [teacherId]
+  );
+  if (!teacher) throw httpError(404, "Teacher not found");
+  return teacher;
+}
+
+async function findDocuments(teacherId) {
+  const [documents] = await pool.query(
+    `SELECT DocumentID, DocumentType, FileName, FileURL, UploadedAt
+     FROM TeacherDocument WHERE TeacherID = ? ORDER BY UploadedAt DESC`,
+    [teacherId]
+  );
+  return withCvLinks(documents, adminCvUrl(teacherId));
+}
+
+// ===== TEACHERS =====
 
 // Get all pending teachers with CV details
 export async function getPendingTeachers(req, res, next) {
   try {
     const [rows] = await pool.query(
-      `SELECT t.TeacherID, t.FullName, t.Email, t.Qualification, t.CreatedAt, 
-              td.FileName as CVFileName, td.FileURL as CVFileURL
-       FROM Teacher t 
-       LEFT JOIN TeacherDocument td ON t.TeacherID = td.TeacherID AND td.DocumentType = 'CV'
-       WHERE t.Status = 'Pending' 
-       ORDER BY t.CreatedAt DESC`
+      `SELECT t.TeacherID, t.FullName, t.Email, t.Qualification, t.Bio, t.CreatedAt,
+              td.FileName AS CVFileName
+       FROM Teacher t
+       LEFT JOIN TeacherDocument td ON td.DocumentID = (
+         SELECT MAX(DocumentID) FROM TeacherDocument WHERE TeacherID = t.TeacherID AND DocumentType = 'CV'
+       )
+       WHERE t.Status = 'Pending'
+       ORDER BY t.CreatedAt DESC, t.TeacherID DESC`
     );
+    const teachers = rows.map((row) => ({
+      ...row,
+      CVFileURL: row.CVFileName ? adminCvUrl(row.TeacherID) : null
+    }));
 
-    // Normalize CV FileURL to include host if stored as relative path
-    rows.forEach(r => {
-      if (r.CVFileURL && r.CVFileURL.startsWith('/uploads')) {
-        r.CVFileURL = `${req.protocol}://${req.get('host')}${r.CVFileURL}`;
-      }
-    });
-
-    return res.status(200).json({
-      teachers: rows,
-      count: rows.length
-    });
-  } catch (e) {
-    next(e);
-  }
+    res.json({ teachers, count: teachers.length });
+  } catch (e) { next(e); }
 }
 
-// Get all teachers (approved, rejected, pending)
+// Get all teachers, optionally filtered by ?status=
 export async function getAllTeachers(req, res, next) {
   try {
-    const { status } = req.query; // Filter by status: pending, approved, rejected
-    let query = "SELECT TeacherID, FullName, Email, Qualification, Status, CreatedAt FROM Teacher";
-    const params = [];
+    const status = parseStatusFilter(req.query.status, TEACHER_STATUSES);
+    const [rows] = await pool.query(
+      `SELECT t.TeacherID, t.FullName, t.Email, t.Qualification, t.Status, t.CreatedAt,
+              t.ApprovedAt, t.RejectedAt, t.RejectionReason,
+              EXISTS(SELECT 1 FROM TeacherDocument WHERE TeacherID = t.TeacherID AND DocumentType = 'CV') AS HasCV,
+              (SELECT COUNT(*) FROM Course WHERE TeacherID = t.TeacherID) AS CourseCount
+       FROM Teacher t
+       ${status ? "WHERE t.Status = ?" : ""}
+       ORDER BY t.CreatedAt DESC, t.TeacherID DESC`,
+      status ? [status] : []
+    );
+    const teachers = rows.map((row) => ({ ...row, HasCV: Boolean(row.HasCV) }));
 
-    if (status) {
-      query += " WHERE Status = ?";
-      params.push(status);
-    }
-
-    query += " ORDER BY CreatedAt DESC";
-    const [rows] = await pool.query(query, params);
-
-    return res.status(200).json({
-      teachers: rows,
-      count: rows.length
-    });
-  } catch (e) {
-    next(e);
-  }
+    res.json({ teachers, count: teachers.length });
+  } catch (e) { next(e); }
 }
 
-// Approve a teacher by ID
+// Approve a teacher
 export async function approveTeacher(req, res, next) {
   try {
-    const { teacherId } = req.params;
-    const adminId = req.user.adminId;
+    const teacher = await findTeacher(req.params.teacherId);
+    if (teacher.Status === "Approved") throw httpError(409, "Teacher is already approved");
 
-    if (!teacherId) {
-      return res.status(400).json({ message: "Teacher ID is required" });
-    }
-
-    // Check if teacher exists
-    const [rows] = await pool.query("SELECT * FROM Teacher WHERE TeacherID = ?", [teacherId]);
-    const teacher = rows[0];
-
-    if (!teacher) {
-      return res.status(404).json({ message: "Teacher not found" });
-    }
-
-    if (teacher.Status === "Approved") {
-      return res.status(400).json({ message: "Teacher is already approved" });
-    }
-
-    // Update teacher status to Approved
-    // Note: ApprovedByAdminID and ApprovedAt columns don't exist in schema, so we only update Status
     await pool.query(
-      "UPDATE Teacher SET Status = 'Approved' WHERE TeacherID = ?",
-      [teacherId]
+      `UPDATE Teacher
+       SET Status = 'Approved', ApprovedByAdminID = ?, ApprovedAt = NOW(),
+           RejectedByAdminID = NULL, RejectedAt = NULL, RejectionReason = NULL
+       WHERE TeacherID = ?`,
+      [req.user.adminId, teacher.TeacherID]
     );
-
-    return res.status(200).json({
+    res.json({
       message: "Teacher approved successfully",
-      teacher: {
-        teacherId: teacher.TeacherID,
-        fullName: teacher.FullName,
-        email: teacher.Email,
-        status: "Approved"
-      }
+      teacher: teacherSummary(teacher, "Approved")
     });
-  } catch (e) {
-    next(e);
-  }
+  } catch (e) { next(e); }
 }
 
-// Reject a teacher by ID with reason
+// Reject a teacher with an optional reason, which is shown to them at login
 export async function rejectTeacher(req, res, next) {
   try {
     const { teacherId } = req.params;
-    const { reason } = req.body;
-    const adminId = req.user.adminId;
+    const reason = parseText(req.body?.reason, "Reason", { max: 1000 }) ?? null;
+    const teacher = await findTeacher(teacherId);
 
-    if (!teacherId) {
-      return res.status(400).json({ message: "Teacher ID is required" });
-    }
-
-    // Check if teacher exists
-    const [rows] = await pool.query("SELECT * FROM Teacher WHERE TeacherID = ?", [teacherId]);
-    const teacher = rows[0];
-
-    if (!teacher) {
-      return res.status(404).json({ message: "Teacher not found" });
-    }
-
-    // Update teacher status to Rejected
-    // Note: RejectionReason, RejectedByAdminID, RejectedAt columns don't exist in schema
     await pool.query(
-      "UPDATE Teacher SET Status = 'Rejected' WHERE TeacherID = ?",
-      [teacherId]
+      `UPDATE Teacher
+       SET Status = 'Rejected', RejectedByAdminID = ?, RejectedAt = NOW(), RejectionReason = ?,
+           ApprovedByAdminID = NULL, ApprovedAt = NULL
+       WHERE TeacherID = ?`,
+      [req.user.adminId, reason, teacherId]
     );
-
-    return res.status(200).json({
+    res.json({
       message: "Teacher rejected successfully",
-      teacher: {
-        teacherId: teacher.TeacherID,
-        fullName: teacher.FullName,
-        email: teacher.Email,
-        status: "Rejected"
-      }
+      teacher: { ...teacherSummary(teacher, "Rejected"), reason }
     });
-  } catch (e) {
-    next(e);
-  }
+  } catch (e) { next(e); }
 }
 
-// Get teacher details with CV for admin review
+// Get teacher details and documents for review. Also serves the /documents route.
 export async function getTeacherDetails(req, res, next) {
   try {
     const { teacherId } = req.params;
-
-    const [teacher] = await pool.query(
-      `SELECT t.TeacherID, t.FullName, t.Email, t.Qualification, t.Status, t.CreatedAt, t.ProfilePhoto
-       FROM Teacher t 
-       WHERE t.TeacherID = ?`,
-      [teacherId]
-    );
-
-    if (!teacher.length) {
-      return res.status(404).json({ message: "Teacher not found" });
-    }
-
-    const [documents] = await pool.query(
-      "SELECT DocumentID, DocumentType, FileName, FileURL, UploadedAt FROM TeacherDocument WHERE TeacherID = ?",
-      [teacherId]
-    ).catch(err => {
-      console.warn('Warning: Could not retrieve documents:', err.message);
-      return [[]]; // Return empty array if table doesn't exist
-    });
-
-    // Normalize document URLs
-    documents.forEach(d => {
-      if (d.FileURL && d.FileURL.startsWith('/uploads')) {
-        d.FileURL = `${req.protocol}://${req.get('host')}${d.FileURL}`;
-      }
-    });
-
-    return res.json({
-      teacher: teacher[0],
-      documents
-    });
-  } catch (e) {
-    next(e);
-  }
+    const [teacher, documents] = await Promise.all([
+      findTeacher(teacherId),
+      findDocuments(teacherId)
+    ]);
+    res.json({ teacher, documents });
+  } catch (e) { next(e); }
 }
 
-// Get teacher documents for admin review
-export async function getTeacherDocuments(req, res, next) {
-  try {
-    const { teacherId } = req.params;
-
-    const [teacher] = await pool.query(
-      "SELECT TeacherID, FullName, Email, Status FROM Teacher WHERE TeacherID = ?",
-      [teacherId]
-    );
-
-    if (!teacher.length) {
-      return res.status(404).json({ message: "Teacher not found" });
-    }
-
-    const [documents] = await pool.query(
-      `SELECT DocumentID, DocumentType, FileName, FileURL, UploadedAt 
-       FROM TeacherDocument 
-       WHERE TeacherID = ? 
-       ORDER BY UploadedAt DESC`,
-      [teacherId]
-    );
-
-    // Normalize document URLs
-    documents.forEach(d => {
-      if (d.FileURL && d.FileURL.startsWith('/uploads')) {
-        d.FileURL = `${req.protocol}://${req.get('host')}${d.FileURL}`;
-      }
-    });
-
-    return res.status(200).json({
-      teacher: teacher[0],
-      documents
-    });
-  } catch (e) {
-    next(e);
-  }
-}
-
-// GET teacher CV for admin review
+// Get CV details for review
 export async function getTeacherCV(req, res, next) {
   try {
     const { teacherId } = req.params;
+    const [{ TeacherID, FullName, Email }, cv] = await Promise.all([
+      findTeacher(teacherId),
+      findCv(teacherId)
+    ]);
+    const teacher = { TeacherID, FullName, Email };
 
-    // Get teacher info
-    const [teacher] = await pool.query(
-      "SELECT TeacherID, FullName, Email FROM Teacher WHERE TeacherID = ?",
-      [teacherId]
-    );
-
-    if (!teacher.length) {
-      return res.status(404).json({ message: "Teacher not found" });
+    if (!cv) {
+      return res.status(404).json({ teacher, cv: null, message: "No CV uploaded for this teacher" });
     }
-
-    // Try to get CV from TeacherDocument table
-    try {
-      const [cvDoc] = await pool.query(
-        `SELECT DocumentID, FileName, FileURL FROM TeacherDocument 
-         WHERE TeacherID = ? AND DocumentType = 'CV'`,
-        [teacherId]
-      );
-
-      if (cvDoc.length) {
-        let fileURL = cvDoc[0].FileURL || '';
-        if (fileURL && fileURL.startsWith('/uploads')) {
-          fileURL = `${req.protocol}://${req.get('host')}${fileURL}`;
-        }
-
-        return res.json({
-          teacher: teacher[0],
-          cv: {
-            documentId: cvDoc[0].DocumentID,
-            fileName: cvDoc[0].FileName,
-            fileURL: fileURL
-          }
-        });
-      }
-    } catch (dbErr) {
-      console.warn('Warning: Could not retrieve CV from database:', dbErr.message);
-    }
-
-    // If no CV found in database, return teacher info with null CV
-    res.status(404).json({
-      teacher: teacher[0],
-      cv: null,
-      message: "No CV uploaded for this teacher"
+    res.json({
+      teacher,
+      cv: { documentId: cv.DocumentID, fileName: cv.FileName, fileURL: adminCvUrl(teacherId) }
     });
-  } catch (e) {
-    next(e);
-  }
+  } catch (e) { next(e); }
 }
 
-// Get all students
+// Stream a teacher's CV file
+export async function downloadTeacherCV(req, res, next) {
+  try {
+    await sendCv(res, next, req.params.teacherId);
+  } catch (e) { next(e); }
+}
+
+// ===== STUDENTS =====
+
+// Get all students, optionally filtered by ?status=
 export async function getAllStudents(req, res, next) {
   try {
-    const { status } = req.query; // Filter by status: Active, Blocked
-    let query = "SELECT StudentID, FullName, Email, Status, CreatedAt, StreakCount, LastActiveDate FROM Student";
-    const params = [];
-
-    if (status) {
-      query += " WHERE Status = ?";
-      params.push(status);
-    }
-
-    query += " ORDER BY CreatedAt DESC";
-    const [rows] = await pool.query(query, params);
-
-    return res.status(200).json({
-      students: rows,
-      count: rows.length
-    });
-  } catch (e) {
-    next(e);
-  }
+    const status = parseStatusFilter(req.query.status, STUDENT_STATUSES);
+    const [students] = await pool.query(
+      `SELECT s.StudentID, s.FullName, s.Email, s.Status, s.CreatedAt, s.StreakCount, s.LastActiveDate,
+              (SELECT COUNT(*) FROM Enrollment WHERE StudentID = s.StudentID) AS EnrollmentCount
+       FROM Student s
+       ${status ? "WHERE s.Status = ?" : ""}
+       ORDER BY s.CreatedAt DESC, s.StudentID DESC`,
+      status ? [status] : []
+    );
+    res.json({ students, count: students.length });
+  } catch (e) { next(e); }
 }
 
-// Get student details
+// Get student details with their enrollments
 export async function getStudentDetails(req, res, next) {
   try {
     const { studentId } = req.params;
+    const [[[student]], [enrollments]] = await Promise.all([
+      pool.query(
+        `SELECT StudentID, FullName, Email, Status, CreatedAt, StreakCount, LastActiveDate
+         FROM Student WHERE StudentID = ?`,
+        [studentId]
+      ),
+      pool.query(
+        `SELECT e.EnrollmentID, e.CourseID, c.Title, e.Status, e.ProgressPercentage, e.EnrollDate
+         FROM Enrollment e JOIN Course c ON e.CourseID = c.CourseID
+         WHERE e.StudentID = ? ORDER BY e.EnrollDate DESC`,
+        [studentId]
+      )
+    ]);
+    if (!student) return res.status(404).json({ message: "Student not found" });
 
-    const [student] = await pool.query(
-      `SELECT StudentID, FullName, Email, Status, CreatedAt, StreakCount, LastActiveDate 
-       FROM Student 
-       WHERE StudentID = ?`,
-      [studentId]
-    );
-
-    if (!student.length) {
-      return res.status(404).json({ message: "Student not found" });
-    }
-
-    // Get enrollment count
-    const [enrollments] = await pool.query(
-      "SELECT COUNT(*) as EnrollmentCount FROM Enrollment WHERE StudentID = ?",
-      [studentId]
-    );
-
-    // Get completed courses count
-    const [completed] = await pool.query(
-      "SELECT COUNT(*) as CompletedCount FROM Enrollment WHERE StudentID = ? AND Status = 'Completed'",
-      [studentId]
-    );
-
-    return res.json({
-      student: student[0],
-      enrollmentCount: enrollments[0].EnrollmentCount,
-      completedCount: completed[0].CompletedCount
+    res.json({
+      student,
+      enrollments,
+      enrollmentCount: enrollments.length,
+      completedCount: enrollments.filter((e) => e.Status === "Completed").length
     });
-  } catch (e) {
-    next(e);
-  }
+  } catch (e) { next(e); }
 }
 
-// Block/Unblock student
+// Block or unblock a student
 export async function toggleStudentStatus(req, res, next) {
   try {
     const { studentId } = req.params;
-    const { status } = req.body; // 'Active' or 'Blocked'
-
-    if (!['Active', 'Blocked'].includes(status)) {
+    const { status } = req.body;
+    if (!STUDENT_STATUSES.includes(status)) {
       return res.status(400).json({ message: "Invalid status. Must be 'Active' or 'Blocked'" });
     }
 
-    const [student] = await pool.query(
-      "SELECT StudentID FROM Student WHERE StudentID = ?",
-      [studentId]
-    );
-
-    if (!student.length) {
-      return res.status(404).json({ message: "Student not found" });
-    }
-
-    await pool.query(
+    const [result] = await pool.query(
       "UPDATE Student SET Status = ? WHERE StudentID = ?",
       [status, studentId]
     );
+    if (!result.affectedRows) return res.status(404).json({ message: "Student not found" });
 
-    return res.status(200).json({
-      message: `Student ${status === 'Blocked' ? 'blocked' : 'unblocked'} successfully`,
+    res.json({
+      message: `Student ${status === "Blocked" ? "blocked" : "unblocked"} successfully`,
       studentId,
       status
     });
-  } catch (e) {
-    next(e);
-  }
+  } catch (e) { next(e); }
 }
 
-// Get admin statistics
+// ===== COURSES =====
+
+// Get courses in every status, optionally filtered by ?status=
+export async function getAllCourses(req, res, next) {
+  try {
+    const status = parseStatusFilter(req.query.status, COURSE_STATUSES);
+    const [courses] = await pool.query(
+      `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.Status, c.ThumbnailURL, c.CreatedAt,
+              c.TeacherID, t.FullName AS TeacherName,
+              (SELECT COUNT(*) FROM Enrollment WHERE CourseID = c.CourseID) AS StudentCount,
+              (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount,
+              (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
+               WHERE s.CourseID = c.CourseID) AS LessonCount
+       FROM Course c
+       JOIN Teacher t ON c.TeacherID = t.TeacherID
+       ${status ? "WHERE c.Status = ?" : ""}
+       ORDER BY c.CreatedAt DESC, c.CourseID DESC`,
+      status ? [status] : []
+    );
+    res.json({ courses, count: courses.length });
+  } catch (e) { next(e); }
+}
+
+// ===== STATISTICS =====
+
+const countByStatus = async (table) => {
+  const [rows] = await pool.query(`SELECT Status, COUNT(*) AS count FROM ${table} GROUP BY Status`);
+  const counts = Object.fromEntries(rows.map((row) => [row.Status, row.count]));
+  return {
+    total: rows.reduce((sum, row) => sum + row.count, 0),
+    of: (status) => counts[status] || 0
+  };
+};
+
 export async function getStatistics(req, res, next) {
   try {
-    // Get counts
-    const [teacherStats] = await pool.query(
-      "SELECT Status, COUNT(*) as count FROM Teacher GROUP BY Status"
+    const [teachers, students, courses, enrollments] = await Promise.all(
+      ["Teacher", "Student", "Course", "Enrollment"].map(countByStatus)
     );
 
-    const [studentStats] = await pool.query(
-      "SELECT Status, COUNT(*) as count FROM Student GROUP BY Status"
-    );
-
-    const [courseStats] = await pool.query(
-      "SELECT Status, COUNT(*) as count FROM Course GROUP BY Status"
-    );
-
-    const [enrollmentStats] = await pool.query(
-      "SELECT COUNT(*) as total FROM Enrollment"
-    );
-
-    // Format response
-    const stats = {
+    res.json({
       teachers: {
-        total: teacherStats.reduce((sum, s) => sum + s.count, 0),
-        pending: teacherStats.find(s => s.Status === 'Pending')?.count || 0,
-        approved: teacherStats.find(s => s.Status === 'Approved')?.count || 0,
-        rejected: teacherStats.find(s => s.Status === 'Rejected')?.count || 0
+        total: teachers.total,
+        pending: teachers.of("Pending"),
+        approved: teachers.of("Approved"),
+        rejected: teachers.of("Rejected")
       },
       students: {
-        total: studentStats.reduce((sum, s) => sum + s.count, 0),
-        active: studentStats.find(s => s.Status === 'Active')?.count || 0,
-        blocked: studentStats.find(s => s.Status === 'Blocked')?.count || 0
+        total: students.total,
+        active: students.of("Active"),
+        blocked: students.of("Blocked")
       },
       courses: {
-        total: courseStats.reduce((sum, s) => sum + s.count, 0),
-        draft: courseStats.find(s => s.Status === 'Draft')?.count || 0,
-        published: courseStats.find(s => s.Status === 'Published')?.count || 0
+        total: courses.total,
+        draft: courses.of("Draft"),
+        published: courses.of("Published")
       },
-      enrollments: enrollmentStats[0].total
-    };
-
-    res.json(stats);
-  } catch (e) {
-    next(e);
-  }
+      enrollments: enrollments.total
+    });
+  } catch (e) { next(e); }
 }
