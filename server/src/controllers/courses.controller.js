@@ -1,390 +1,322 @@
+import path from "path";
 import { pool } from "../config/db.js";
+import { canAccessContent, ownsCourse } from "../utils/access.js";
+import { loadSections, parseJsonList } from "../utils/curriculum.js";
+import { deleteFile, removeUploadFolder, resolveUpload, uploadsDir } from "../utils/fileUpload.js";
+import { withTransaction } from "../utils/transaction.js";
+import { badRequest, parseChoice, parseInteger, parseText, parseUrl, readField } from "../utils/validate.js";
 
-// GET all published courses (public)
+const LEVELS = ["Beginner", "Intermediate", "Advanced"];
+const TEACHER_STATUSES = ["Draft", "Published"];
+
+const LESSON_COUNT = `(SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = c.CourseID) AS LessonCount`;
+const SECTION_COUNT = `(SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount`;
+const STUDENT_COUNT = `(SELECT COUNT(*) FROM Enrollment WHERE CourseID = c.CourseID) AS StudentCount`;
+
+// Students keep a course they joined when its teacher unpublishes it.
+const canSeeCourse = async (user, course) =>
+  course.Status === "Published" || canAccessContent(user, course.CourseID);
+
+export async function loadVisibleCourse(req, res, next) {
+  try {
+    const [rows] = await pool.query(
+      "SELECT CourseID, TeacherID, Title, Description, Status FROM Course WHERE CourseID = ?",
+      [req.params.courseId]
+    );
+    if (!rows.length || !(await canSeeCourse(req.user, rows[0]))) {
+      return res.status(404).json({ message: "Course not found" });
+    }
+    req.course = rows[0];
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function requireCourseOwner(req, res, next) {
+  try {
+    const { courseId } = req.params;
+    if (await ownsCourse(req.user.teacherId, courseId)) return next();
+    const [rows] = await pool.query("SELECT 1 FROM Course WHERE CourseID = ?", [courseId]);
+    if (!rows.length) return res.status(404).json({ message: "Course not found" });
+    res.status(403).json({ message: "You do not own this course" });
+  } catch (e) {
+    next(e);
+  }
+}
+
+const queryText = (value) => (typeof value === "string" ? value.trim() : "");
+
 export async function listCourses(req, res, next) {
   try {
+    const search = queryText(req.query.search);
+    const category = queryText(req.query.category);
+    const level = parseChoice(queryText(req.query.level), "Level", LEVELS);
+    const studentId = req.user?.studentId;
+
+    const conditions = ["c.Status = 'Published'"];
+    const filters = [];
+    if (search) {
+      const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+      conditions.push("(c.Title LIKE ? OR c.Description LIKE ? OR t.FullName LIKE ?)");
+      filters.push(pattern, pattern, pattern);
+    }
+    if (category) {
+      conditions.push("c.Category = ?");
+      filters.push(category);
+    }
+    if (level) {
+      conditions.push("c.Level = ?");
+      filters.push(level);
+    }
+
     const [courses] = await pool.query(
       `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.ThumbnailURL, c.CreatedAt, c.Status,
-              t.FullName AS TeacherName, t.TeacherID,
-              (SELECT COUNT(*) FROM Enrollment WHERE CourseID = c.CourseID) AS StudentCount,
-              (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount
-       FROM Course c 
-       JOIN Teacher t ON c.TeacherID = t.TeacherID 
-       ORDER BY c.CreatedAt DESC`
+              c.EstimatedHours, t.FullName AS TeacherName, t.TeacherID,
+              ${STUDENT_COUNT}, ${SECTION_COUNT}, ${LESSON_COUNT}
+              ${studentId ? ", EXISTS(SELECT 1 FROM Enrollment e WHERE e.CourseID = c.CourseID AND e.StudentID = ?) AS IsEnrolled" : ""}
+       FROM Course c
+       JOIN Teacher t ON c.TeacherID = t.TeacherID
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY c.CreatedAt DESC, c.CourseID DESC`,
+      studentId ? [studentId, ...filters] : filters
     );
     res.json(courses);
   } catch (e) {
-    if (e && (e.code === 'ER_NO_SUCH_TABLE' || e.code === 'ER_BAD_TABLE_ERROR')) {
-      return res.json([]);
-    }
     next(e);
   }
 }
 
-// GET course details with sections, lessons, and additional data
+// These tables come from an optional migration that some databases do not have.
+const queryOptionalTable = async (sql, params) => {
+  try {
+    const [rows] = await pool.query(sql, params);
+    return rows;
+  } catch (e) {
+    if (e.code === "ER_NO_SUCH_TABLE") return [];
+    throw e;
+  }
+};
+
 export async function getCourseById(req, res, next) {
   try {
     const { courseId } = req.params;
-    const userId = req.user?.studentId || req.user?.teacherId;
-    const isTeacher = !!req.user?.teacherId;
+    const { studentId, teacherId } = req.user || {};
+    const fullAccess = await canAccessContent(req.user, courseId);
 
-    // Get basic course info
-    let query = `SELECT 
-        c.*, 
-        t.FullName AS TeacherName, 
-        t.Email AS TeacherEmail, 
-        t.Qualification,
-        (SELECT COUNT(*) FROM Enrollment WHERE CourseID = c.CourseID) AS StudentCount`;
-
-    const params = [];
-
-    if (userId) {
-      query += `, EXISTS(SELECT 1 FROM Enrollment e WHERE e.StudentID = ? AND e.CourseID = c.CourseID) AS IsEnrolled`;
-      params.push(userId);
-    } else {
-      query += `, 0 AS IsEnrolled`;
-    }
-
-    if (isTeacher) {
-      query += `, c.TeacherID = ? AS IsInstructor`;
-      params.push(userId);
-    } else {
-      query += `, 0 AS IsInstructor`;
-    }
-
-    query += ` FROM Course c JOIN Teacher t ON c.TeacherID = t.TeacherID WHERE c.CourseID = ?`;
-    params.push(courseId);
-
-    const [course] = await pool.query(query, params);
-
-    if (!course.length) return res.status(404).json({ message: "Course not found" });
-
-    // Get sections with lesson count
-    const [sections] = await pool.query(
-      `SELECT s.*, 
-              (SELECT COUNT(*) FROM Lesson WHERE SectionID = s.SectionID) AS LessonCount,
-              (SELECT COUNT(DISTINCT l.LessonID) 
-               FROM Lesson l 
-               LEFT JOIN LessonProgress lp ON l.LessonID = lp.LessonID AND lp.StudentID = ?
-               WHERE l.SectionID = s.SectionID AND (lp.Completed = 1 OR ? = 1)) AS CompletedLessons
-       FROM Section s 
-       WHERE s.CourseID = ? 
-       ORDER BY s.PositionOrder`,
-      [userId || 0, isTeacher ? 1 : 0, courseId]
-    );
-
-    // Get prerequisites (table may not exist on older DBs)
-    let prerequisites = [];
-    try {
-      const [rows] = await pool.query(
-        `SELECT c.CourseID, c.Title, c.ThumbnailURL 
-           FROM CoursePrerequisite cp
-           JOIN Course c ON cp.PrerequisiteCourseID = c.CourseID
-           WHERE cp.CourseID = ?`,
+    const [[rows], sections, prerequisites, outcomes, resources] = await Promise.all([
+      pool.query(
+        `SELECT c.*, t.FullName AS TeacherName, t.Email AS TeacherEmail, t.Qualification, t.Bio AS TeacherBio,
+                ${STUDENT_COUNT}, ${LESSON_COUNT},
+                (e.EnrollmentID IS NOT NULL) AS IsEnrolled,
+                e.EnrollmentID, e.ProgressPercentage, e.Status AS EnrollmentStatus
+         FROM Course c
+         JOIN Teacher t ON c.TeacherID = t.TeacherID
+         LEFT JOIN Enrollment e ON e.CourseID = c.CourseID AND e.StudentID = ?
+         WHERE c.CourseID = ?`,
+        [studentId ?? null, courseId]
+      ),
+      loadSections(courseId, { fullAccess, studentId }),
+      queryOptionalTable(
+        `SELECT c.CourseID, c.Title, c.ThumbnailURL
+         FROM CoursePrerequisite cp JOIN Course c ON cp.PrerequisiteCourseID = c.CourseID
+         WHERE cp.CourseID = ?`,
         [courseId]
-      );
-      prerequisites = rows;
-    } catch (err) {
-      // If migration not applied, ignore and continue with empty prerequisites
-      if (err && (err.code === 'ER_NO_SUCH_TABLE' || err.code === 'ER_BAD_TABLE_ERROR')) {
-        prerequisites = [];
-      } else {
-        throw err;
-      }
-    }
-
-    // Get learning outcomes
-    // Get learning outcomes (may not exist)
-    let learningOutcomes = [];
-    try {
-      const [rows] = await pool.query(
-        `SELECT OutcomeID, Description 
-           FROM CourseLearningOutcome 
-           WHERE CourseID = ? 
-           ORDER BY SortOrder, OutcomeID`,
+      ),
+      queryOptionalTable(
+        "SELECT Description FROM CourseLearningOutcome WHERE CourseID = ? ORDER BY SortOrder, OutcomeID",
         [courseId]
-      );
-      learningOutcomes = rows;
-    } catch (err) {
-      if (err && (err.code === 'ER_NO_SUCH_TABLE' || err.code === 'ER_BAD_TABLE_ERROR')) {
-        learningOutcomes = [];
-      } else {
-        throw err;
-      }
-    }
+      ),
+      fullAccess
+        ? queryOptionalTable(
+            `SELECT ResourceID, Title, Description, FileURL, FileType, SortOrder
+             FROM CourseResource WHERE CourseID = ? ORDER BY SortOrder, Title`,
+            [courseId]
+          )
+        : []
+    ]);
+    if (!rows.length) return res.status(404).json({ message: "Course not found" });
 
-    // Get course resources
-    // Get course resources (may not exist)
-    let resources = [];
-    try {
-      const [rows] = await pool.query(
-        `SELECT ResourceID, Title, Description, FileURL, FileType, SortOrder
-           FROM CourseResource 
-           WHERE CourseID = ? 
-           ORDER BY SortOrder, Title`,
-        [courseId]
-      );
-      resources = rows;
-    } catch (err) {
-      if (err && (err.code === 'ER_NO_SUCH_TABLE' || err.code === 'ER_BAD_TABLE_ERROR')) {
-        resources = [];
-      } else {
-        throw err;
-      }
-    }
-
-    // Parse JSON fields if they exist
-    const courseData = {
-      ...course[0],
-      prerequisites: prerequisites,
-      learningOutcomes: learningOutcomes.map(lo => lo.Description),
+    const { Prerequisites, LearningOutcomes, ...course } = rows[0];
+    if (!fullAccess) delete course.TeacherEmail;
+    const learningOutcomesList = parseJsonList(LearningOutcomes);
+    res.json({
+      ...course,
+      IsInstructor: teacherId === course.TeacherID ? 1 : 0,
+      prerequisites,
+      learningOutcomes: LearningOutcomes ? learningOutcomesList : outcomes.map((outcome) => outcome.Description),
       resources,
       sections,
-      // Parse JSON fields if they exist
-      prerequisitesList: course[0].Prerequisites ? JSON.parse(course[0].Prerequisites) : [],
-      learningOutcomesList: course[0].LearningOutcomes ? JSON.parse(course[0].LearningOutcomes) : []
-    };
-
-    // Remove the raw JSON fields
-    delete courseData.Prerequisites;
-    delete courseData.LearningOutcomes;
-
-    res.json(courseData);
+      prerequisitesList: parseJsonList(Prerequisites),
+      learningOutcomesList
+    });
   } catch (e) {
     next(e);
   }
 }
 
-// Helper function to process course data
-const processCourseData = (data) => {
-  // Support both lowercase and Title case field names
-  const processed = {};
-  const fields = [
-    'title', 'description', 'category', 'level', 'thumbnailURL', 'status',
-    'prerequisites', 'learningOutcomes', 'estimatedHours', 'difficultyLevel'
-  ];
-
-  fields.forEach(field => {
-    const titleCase = field.charAt(0).toUpperCase() + field.slice(1);
-    processed[field] = data[field] !== undefined ? data[field] : data[titleCase];
-  });
-
-  return processed;
+const parseTextList = (value, label) => {
+  if (value === undefined) return undefined;
+  if (value === null) return JSON.stringify([]);
+  if (!Array.isArray(value)) throw badRequest(`${label} must be a list`);
+  return JSON.stringify(value.map((item) => String(item ?? "").trim()).filter(Boolean));
 };
 
-// Helper function to save course prerequisites
-const savePrerequisites = async (courseId, prerequisites) => {
-  if (!prerequisites || !Array.isArray(prerequisites)) return;
-
-  try {
-    // Delete existing prerequisites
-    await pool.query('DELETE FROM CoursePrerequisite WHERE CourseID = ?', [courseId]);
-
-    // Insert new prerequisites
-    for (const prereqId of prerequisites) {
-      if (prereqId !== courseId) { // Prevent self-referential
-        await pool.query(
-          'INSERT INTO CoursePrerequisite (CourseID, PrerequisiteCourseID) VALUES (?, ?)',
-          [courseId, prereqId]
-        );
-      }
-    }
-  } catch (err) {
-    // If CoursePrerequisite table doesn't exist, skip silently (development mode)
-    if (err.code === 'ER_NO_SUCH_TABLE') {
-      console.warn('Warning: CoursePrerequisite table does not exist. Skipping prerequisites.');
-    } else {
-      throw err;
-    }
-  }
+// Returns only the columns present in the body, so updates leave everything else untouched.
+const readCourseFields = (body, { titleRequired }) => {
+  const thumbnailURL = parseUrl(readField(body, "ThumbnailURL"), "Thumbnail URL");
+  // Uploaded images are set by the upload endpoint, so a course can never claim another course's file.
+  if (/\/uploads\//i.test(thumbnailURL || "")) throw badRequest("Upload the thumbnail instead of linking to it");
+  const title = readField(body, "Title");
+  const fields = {
+    Title: parseText(titleRequired ? title ?? null : title, "Course title", { max: 150, required: true }),
+    Description: parseText(readField(body, "Description"), "Description", { max: 10000 }),
+    Category: parseText(readField(body, "Category"), "Category", { max: 50 }),
+    Level: parseChoice(readField(body, "Level"), "Level", LEVELS),
+    ThumbnailURL: thumbnailURL,
+    Prerequisites: parseTextList(readField(body, "Prerequisites"), "Prerequisites"),
+    LearningOutcomes: parseTextList(readField(body, "LearningOutcomes"), "Learning outcomes"),
+    EstimatedHours: parseInteger(readField(body, "EstimatedHours"), "Estimated hours"),
+    DifficultyLevel: parseChoice(readField(body, "DifficultyLevel"), "Difficulty level", LEVELS)
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 };
 
-// Helper function to save learning outcomes
-const saveLearningOutcomes = async (courseId, outcomes) => {
-  if (!outcomes || !Array.isArray(outcomes)) return;
-
-  try {
-    // Delete existing outcomes
-    await pool.query('DELETE FROM CourseLearningOutcome WHERE CourseID = ?', [courseId]);
-
-    // Insert new outcomes
-    for (const [index, outcome] of outcomes.entries()) {
-      if (outcome && outcome.trim()) {
-        await pool.query(
-          `INSERT INTO CourseLearningOutcome 
-           (CourseID, Description, SortOrder) 
-           VALUES (?, ?, ?)`,
-          [courseId, outcome.trim(), index + 1]
-        );
-      }
-    }
-  } catch (err) {
-    // If CourseLearningOutcome table doesn't exist, skip silently (development mode)
-    if (err.code === 'ER_NO_SUCH_TABLE') {
-      console.warn('Warning: CourseLearningOutcome table does not exist. Skipping learning outcomes.');
-    } else {
-      throw err;
-    }
-  }
-};
-
-// POST create course (teacher only)
 export async function createCourse(req, res, next) {
-  const connection = await pool.getConnection();
-  await connection.beginTransaction();
-
   try {
-    const teacherId = req.user.teacherId;
-    const {
-      title,
-      description,
-      category,
-      level,
-      thumbnailURL,
-      prerequisites = [],
-      learningOutcomes = [],
-      estimatedHours,
-      difficultyLevel
-    } = processCourseData(req.body);
-
-    // Insert the course
-    const [result] = await connection.query(
-      `INSERT INTO Course 
-       (TeacherID, Title, Description, Category, Level, ThumbnailURL, Status) 
-       VALUES (?, ?, ?, ?, ?, ?, 'Draft')`,
-      [
-        teacherId,
-        title,
-        description,
-        category,
-        level,
-        thumbnailURL
-      ]
-    );
-
-    const courseId = result.insertId;
-
-    // Save prerequisites and learning outcomes
-    await savePrerequisites(courseId, prerequisites);
-    await saveLearningOutcomes(courseId, learningOutcomes);
-
-    await connection.commit();
-
+    const fields = readCourseFields(req.body, { titleRequired: true });
+    const [result] = await pool.query("INSERT INTO Course SET ?", [
+      { ...fields, TeacherID: req.user.teacherId, Status: "Draft" }
+    ]);
     res.status(201).json({
-      courseId: courseId,
-      CourseID: courseId,
+      courseId: result.insertId,
+      CourseID: result.insertId,
       message: "Course created successfully in Draft status"
     });
   } catch (e) {
-    await connection.rollback();
     next(e);
-  } finally {
-    connection.release();
   }
 }
 
-// PUT update course (teacher only)
 export async function updateCourse(req, res, next) {
-  const connection = await pool.getConnection();
-  await connection.beginTransaction();
-
   try {
     const { courseId } = req.params;
-    const teacherId = req.user.teacherId;
-    const {
-      title,
-      description,
-      category,
-      level,
-      thumbnailURL,
-      status,
-      prerequisites = [],
-      learningOutcomes = [],
-      estimatedHours,
-      difficultyLevel
-    } = processCourseData(req.body);
+    const fields = readCourseFields(req.body, { titleRequired: false });
+    const status = parseChoice(readField(req.body, "Status"), "Status", TEACHER_STATUSES);
+    if (status) fields.Status = status;
+    if (!Object.keys(fields).length) throw badRequest("No course fields to update");
 
-    // Verify course belongs to teacher
-    const [course] = await connection.query(
-      "SELECT TeacherID FROM Course WHERE CourseID = ?",
-      [courseId]
-    );
-
-    if (!course.length || course[0].TeacherID !== teacherId) {
-      await connection.rollback();
-      return res.status(403).json({ message: "Unauthorized" });
+    if (status === "Published") {
+      const [lessons] = await pool.query(
+        "SELECT 1 FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = ? LIMIT 1",
+        [courseId]
+      );
+      if (!lessons.length) throw badRequest("Add at least one lesson before publishing this course");
     }
 
-    // Update the course
-    await connection.query(
-      `UPDATE Course SET 
-        Title = COALESCE(?, Title),
-        Description = COALESCE(?, Description),
-        Category = COALESCE(?, Category),
-        Level = COALESCE(?, Level),
-        ThumbnailURL = COALESCE(?, ThumbnailURL),
-        Status = COALESCE(?, Status)
-      WHERE CourseID = ?`,
-      [
-        title,
-        description,
-        category,
-        level,
-        thumbnailURL,
-        status,
-        courseId
-      ]
-    );
-
-    // Save prerequisites and learning outcomes if provided
-    if (prerequisites) await savePrerequisites(courseId, prerequisites);
-    if (learningOutcomes) await saveLearningOutcomes(courseId, learningOutcomes);
-
-    await connection.commit();
+    await pool.query("UPDATE Course SET ? WHERE CourseID = ?", [fields, courseId]);
     res.json({ ok: true, message: "Course updated successfully" });
   } catch (e) {
-    await connection.rollback();
     next(e);
-  } finally {
-    connection.release();
   }
 }
 
-// DELETE course (teacher only)
+const deleteThumbnail = async (url) => {
+  const filePath = resolveUpload(url);
+  if (!filePath || path.dirname(filePath) !== path.join(uploadsDir, "thumbnails")) return;
+  const [inUse] = await pool.query("SELECT 1 FROM Course WHERE ThumbnailURL LIKE ? LIMIT 1", [
+    `%/${path.basename(filePath)}`
+  ]);
+  if (!inUse.length) deleteFile(filePath);
+};
+
+export async function uploadCourseThumbnail(req, res, next) {
+  try {
+    if (!req.file) throw badRequest("No thumbnail uploaded");
+    const { courseId } = req.params;
+    const thumbnailURL = `/uploads/thumbnails/${req.file.filename}`;
+
+    const [rows] = await pool.query("SELECT ThumbnailURL FROM Course WHERE CourseID = ?", [courseId]);
+    await pool.query("UPDATE Course SET ThumbnailURL = ? WHERE CourseID = ?", [thumbnailURL, courseId]);
+    await deleteThumbnail(rows[0]?.ThumbnailURL);
+
+    res.json({ ThumbnailURL: thumbnailURL, message: "Thumbnail updated successfully" });
+  } catch (e) {
+    deleteFile(req.file?.path);
+    next(e);
+  }
+}
+
 export async function deleteCourse(req, res, next) {
   try {
     const { courseId } = req.params;
-    const teacherId = req.user.teacherId;
 
-    // Verify course belongs to teacher
-    const [course] = await pool.query(
-      "SELECT TeacherID FROM Course WHERE CourseID = ?",
-      [courseId]
-    );
-    if (!course.length || course[0].TeacherID !== teacherId) {
-      return res.status(403).json({ message: "Unauthorized" });
-    }
+    const removed = await withTransaction(async (connection) => {
+      // Enrolling needs a shared lock on this row, so nobody can enroll between the check and the delete.
+      const [courses] = await connection.query(
+        "SELECT ThumbnailURL FROM Course WHERE CourseID = ? FOR UPDATE",
+        [courseId]
+      );
+      if (!courses.length) throw Object.assign(new Error("Course not found"), { status: 404 });
 
-    await pool.query("DELETE FROM Course WHERE CourseID = ?", [courseId]);
+      const [enrolled] = await connection.query("SELECT 1 FROM Enrollment WHERE CourseID = ? LIMIT 1", [courseId]);
+      if (enrolled.length) {
+        throw Object.assign(new Error("Students are enrolled in this course, so it cannot be deleted"), { status: 409 });
+      }
+
+      const [assignments] = await connection.query("SELECT AssignmentID FROM Assignment WHERE CourseID = ?", [courseId]);
+      const [questions] = await connection.query(
+        `SELECT qq.QuestionID FROM QuizQuestions qq JOIN Quiz q ON qq.QuizID = q.QuizID
+         GROUP BY qq.QuestionID HAVING MIN(q.CourseID) = ? AND MAX(q.CourseID) = ?`,
+        [courseId, courseId]
+      );
+
+      await connection.query("DELETE FROM ActivityLog WHERE CourseID = ?", [courseId]);
+      await connection.query(
+        `UPDATE ActivityLog SET LessonID = NULL
+         WHERE LessonID IN (SELECT l.LessonID FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = ?)`,
+        [courseId]
+      );
+      await connection.query(
+        "DELETE sub FROM AssignmentSubmission sub JOIN Assignment a ON sub.AssignmentID = a.AssignmentID WHERE a.CourseID = ?",
+        [courseId]
+      );
+      await connection.query("DELETE FROM Assignment WHERE CourseID = ?", [courseId]);
+      await connection.query(
+        "DELETE qa FROM QuizAttempt qa JOIN Quiz q ON qa.QuizID = q.QuizID WHERE q.CourseID = ?",
+        [courseId]
+      );
+      await connection.query("DELETE FROM Quiz WHERE CourseID = ?", [courseId]);
+      if (questions.length) {
+        await connection.query("DELETE FROM Question WHERE QuestionID IN (?)", [questions.map((q) => q.QuestionID)]);
+      }
+      // Sections, lessons, their progress and notes, and reviews cascade.
+      await connection.query("DELETE FROM Course WHERE CourseID = ?", [courseId]);
+
+      return { thumbnail: courses[0].ThumbnailURL, assignmentIds: assignments.map((a) => a.AssignmentID) };
+    });
+
+    await deleteThumbnail(removed.thumbnail);
+    await Promise.all([
+      removeUploadFolder("videos", courseId),
+      removeUploadFolder("documents", courseId),
+      ...removed.assignmentIds.map((id) => removeUploadFolder("assignments", id))
+    ]);
     res.json({ ok: true, message: "Course deleted successfully" });
   } catch (e) {
     next(e);
   }
 }
 
-// GET teacher's courses
 export async function getTeacherCourses(req, res, next) {
   try {
-    const teacherId = req.user.teacherId;
-
     const [courses] = await pool.query(
-      `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.Status, c.CreatedAt,
-              (SELECT COUNT(*) FROM Enrollment WHERE CourseID = c.CourseID) AS StudentCount,
-              (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount
-       FROM Course c 
-       WHERE c.TeacherID = ? 
-       ORDER BY c.CreatedAt DESC`,
-      [teacherId]
+      `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.Status, c.ThumbnailURL, c.CreatedAt,
+              ${STUDENT_COUNT}, ${SECTION_COUNT}, ${LESSON_COUNT}
+       FROM Course c
+       WHERE c.TeacherID = ?
+       ORDER BY c.CreatedAt DESC, c.CourseID DESC`,
+      [req.user.teacherId]
     );
     res.json(courses);
   } catch (e) {
@@ -392,136 +324,20 @@ export async function getTeacherCourses(req, res, next) {
   }
 }
 
-// POST enroll student in course
-export async function enrollCourse(req, res, next) {
-  try {
-    const { courseId } = req.params;
-    const studentId = req.user.studentId;
-
-    // Check if student is blocked
-    const [student] = await pool.query("SELECT Status FROM Student WHERE StudentID = ?", [studentId]);
-    if (!student.length || student[0].Status === 'Blocked') {
-      return res.status(403).json({ message: "Student account is blocked" });
-    }
-
-    // Check if already enrolled
-    const [exists] = await pool.query(
-      "SELECT EnrollmentID FROM Enrollment WHERE StudentID = ? AND CourseID = ?",
-      [studentId, courseId]
-    );
-    if (exists.length) {
-      return res.status(409).json({ message: "Already enrolled in this course" });
-    }
-
-    // Verify course exists and is published
-    const [course] = await pool.query(
-      "SELECT CourseID, Status FROM Course WHERE CourseID = ?",
-      [courseId]
-    );
-    if (!course.length) return res.status(404).json({ message: "Course not found" });
-    if (course[0].Status !== 'Published') {
-      return res.status(400).json({ message: "Course is not published yet" });
-    }
-
-    const [result] = await pool.query(
-      "INSERT INTO Enrollment (StudentID, CourseID, Status) VALUES (?, ?, 'Active')",
-      [studentId, courseId]
-    );
-    res.status(201).json({
-      EnrollmentID: result.insertId,
-      message: "Enrolled in course successfully",
-      CourseID: courseId
-    });
-  } catch (e) {
-    next(e);
-  }
-}
-
-// GET student's enrolled courses
 export async function getStudentCourses(req, res, next) {
   try {
-    const studentId = req.user.studentId;
-
     const [courses] = await pool.query(
-      `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.ThumbnailURL, 
-              e.EnrollmentID, e.ProgressPercentage, e.Status as EnrollmentStatus, e.EnrollDate,
-              t.FullName AS TeacherName,
-              (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount
-       FROM Course c 
-       JOIN Enrollment e ON c.CourseID = e.CourseID 
-       JOIN Teacher t ON c.TeacherID = t.TeacherID 
-       WHERE e.StudentID = ? 
+      `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.ThumbnailURL,
+              e.EnrollmentID, e.ProgressPercentage, e.Status AS EnrollmentStatus, e.EnrollDate,
+              t.FullName AS TeacherName, ${SECTION_COUNT}, ${LESSON_COUNT}
+       FROM Course c
+       JOIN Enrollment e ON c.CourseID = e.CourseID
+       JOIN Teacher t ON c.TeacherID = t.TeacherID
+       WHERE e.StudentID = ?
        ORDER BY e.EnrollDate DESC`,
-      [studentId]
+      [req.user.studentId]
     );
     res.json(courses);
-  } catch (e) {
-    next(e);
-  }
-}
-
-// GET course enrollments (teacher view)
-export async function getCourseEnrollments(req, res, next) {
-  try {
-    const { courseId } = req.params;
-    const teacherId = req.user.teacherId;
-
-    // Verify course belongs to teacher
-    const [course] = await pool.query(
-      "SELECT TeacherID FROM Course WHERE CourseID = ?",
-      [courseId]
-    );
-    if (!course.length || course[0].TeacherID !== teacherId) {
-      return res.status(403).json({ message: "Unauthorized" });
-    }
-
-    const [enrollments] = await pool.query(
-      `SELECT e.EnrollmentID, e.StudentID, e.EnrollDate, e.ProgressPercentage, e.Status, e.CompletionDate,
-              s.FullName, s.Email, s.LastActiveDate
-       FROM Enrollment e 
-       JOIN Student s ON e.StudentID = s.StudentID 
-       WHERE e.CourseID = ? 
-       ORDER BY e.EnrollDate DESC`,
-      [courseId]
-    );
-    res.json(enrollments);
-  } catch (e) {
-    next(e);
-  }
-}
-
-// DELETE unenroll student (student or teacher)
-export async function unenrollCourse(req, res, next) {
-  try {
-    const { enrollmentId } = req.params;
-    const isStudent = req.user.studentId !== undefined;
-    const isTeacher = req.user.teacherId !== undefined;
-
-    if (isStudent) {
-      // Student can only unenroll themselves
-      const [enrollment] = await pool.query(
-        "SELECT StudentID FROM Enrollment WHERE EnrollmentID = ?",
-        [enrollmentId]
-      );
-      if (!enrollment.length || enrollment[0].StudentID !== req.user.studentId) {
-        return res.status(403).json({ message: "Unauthorized" });
-      }
-    } else if (isTeacher) {
-      // Teacher can unenroll students from their courses
-      const [enrollment] = await pool.query(
-        `SELECT e.EnrollmentID, c.TeacherID 
-         FROM Enrollment e 
-         JOIN Course c ON e.CourseID = c.CourseID 
-         WHERE e.EnrollmentID = ?`,
-        [enrollmentId]
-      );
-      if (!enrollment.length || enrollment[0].TeacherID !== req.user.teacherId) {
-        return res.status(403).json({ message: "Unauthorized" });
-      }
-    }
-
-    await pool.query("DELETE FROM Enrollment WHERE EnrollmentID = ?", [enrollmentId]);
-    res.json({ ok: true, message: "Unenrolled successfully" });
   } catch (e) {
     next(e);
   }

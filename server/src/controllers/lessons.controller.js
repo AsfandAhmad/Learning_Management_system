@@ -1,645 +1,433 @@
+import path from "path";
 import { pool } from "../config/db.js";
+import { canAccessContent, isEnrolled, ownsCourse } from "../utils/access.js";
+import {
+  getProgressPercentage,
+  lockEnrollment,
+  recalculateProgress,
+  recordLessonViews
+} from "../utils/courseProgress.js";
+import { LESSON_COLUMNS, loadCourseLessons, parseDocuments, presentLessons } from "../utils/curriculum.js";
+import { deleteFile } from "../utils/fileUpload.js";
+import { deleteDocumentFile, deleteLessonFiles, deleteLessonVideoFile } from "../utils/lessonFiles.js";
+import { withTransaction } from "../utils/transaction.js";
+import { badRequest, parseInteger, parseText, parseUrl, readField } from "../utils/validate.js";
 
-const normalizeContentType = (value, { contentURL = null, notes = null } = {}) => {
-    const raw = String(value || '').trim().toLowerCase();
-
-    if (raw === 'pdf' || raw === 'document' || raw === 'documents') return 'PDF';
-    if (raw === 'video' || raw === 'lecture') return 'Video';
-    if (raw === 'text' || raw === 'reading' || raw === 'interactive' || raw === 'assignment') return 'Text';
-
-    if (contentURL) return 'Video';
-    if (notes) return 'Text';
-
-    return 'Text';
+const CONTENT_TYPES = {
+  pdf: "PDF",
+  document: "PDF",
+  documents: "PDF",
+  video: "Video",
+  lecture: "Video",
+  text: "Text",
+  reading: "Text",
+  interactive: "Text",
+  assignment: "Text"
 };
 
-const normalizeLessonType = (value) => {
-    const raw = String(value || '').trim().toLowerCase();
-
-    if (raw === 'video' || raw === 'lecture') return 'Video';
-    if (raw === 'text' || raw === 'reading') return 'Reading';
-    if (raw === 'interactive') return 'Interactive';
-    if (raw === 'mixed') return 'Mixed';
-    if (raw === 'assignment' || raw === 'project' || raw === 'quiz' || raw === 'practical') return 'Mixed';
-
-    return 'Mixed';
+const LESSON_TYPES = {
+  video: "Video",
+  lecture: "Video",
+  text: "Reading",
+  reading: "Reading",
+  interactive: "Interactive"
 };
 
-// GET all lessons in a section with progress
+const lookup = (map, value) => map[String(value || "").trim().toLowerCase()];
+
+// ==================== ACCESS ====================
+
+// Loads the lesson named in the URL into req.lesson, provided it belongs to the parent section or course.
+export async function loadLesson(req, res, next) {
+  try {
+    const { lessonId, sectionId = null, courseId = null } = req.params;
+    const [rows] = await pool.query(
+      `SELECT ${LESSON_COLUMNS}, s.CourseID
+       FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
+       WHERE l.LessonID = ? AND (? IS NULL OR s.SectionID = ?) AND (? IS NULL OR s.CourseID = ?)`,
+      [lessonId, sectionId, sectionId, courseId, courseId]
+    );
+    if (!rows.length) return res.status(404).json({ message: "Lesson not found" });
+    req.lesson = rows[0];
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+// Finds the course the lesson collection belongs to: /courses/:courseId/lessons or /sections/:sectionId/lessons.
+export async function loadLessonParent(req, res, next) {
+  try {
+    const { courseId } = req.params;
+    const sectionId = req.params.sectionId ?? req.body?.SectionID ?? req.body?.sectionId;
+    const [rows] = sectionId
+      ? await pool.query("SELECT CourseID, SectionID FROM Section WHERE SectionID = ? AND (? IS NULL OR CourseID = ?)", [
+          parseInteger(sectionId, "Section", { min: 1 }),
+          courseId ?? null,
+          courseId ?? null
+        ])
+      : await pool.query("SELECT CourseID FROM Course WHERE CourseID = ?", [courseId]);
+    if (!rows.length) return res.status(404).json({ message: sectionId ? "Section not found" : "Course not found" });
+    req.lessonParent = rows[0];
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
+const courseOf = (req) => (req.lesson || req.lessonParent).CourseID;
+
+const allowWhen = (check, message) => async (req, res, next) => {
+  try {
+    if (await check(req.user, courseOf(req))) return next();
+    res.status(403).json({ message });
+  } catch (e) {
+    next(e);
+  }
+};
+
+export const requireContentAccess = allowWhen(canAccessContent, "Enroll in this course to view its lessons");
+export const requireLessonOwner = allowWhen((user, courseId) => ownsCourse(user.teacherId, courseId), "You do not own this course");
+export const requireEnrollment = allowWhen((user, courseId) => isEnrolled(user.studentId, courseId), "Not enrolled in this course");
+export const requireOwnerOrAdmin = allowWhen(
+  async (user, courseId) => !!user.adminId || ownsCourse(user.teacherId, courseId),
+  "You do not own this course"
+);
+
+// ==================== LESSONS ====================
+
 export async function getLessons(req, res, next) {
-    try {
-        const { sectionId, courseId } = req.params;
-        const studentId = req.user?.studentId;
-
-        let query = "SELECT l.LessonID, l.SectionID, s.Title AS SectionTitle, l.Title, l.ContentType, l.ContentURL, l.Notes AS Content, l.VideoURL, l.VideoDuration, l.LessonType, l.PositionOrder FROM Lesson l LEFT JOIN Section s ON l.SectionID = s.SectionID";
-        const params = [];
-
-        if (sectionId) {
-            // Verify section exists
-            const [section] = await pool.query("SELECT SectionID FROM Section WHERE SectionID = ?", [sectionId]);
-            if (!section.length) return res.status(404).json({ message: "Section not found" });
-
-            query += " WHERE l.SectionID = ? ORDER BY l.PositionOrder";
-            params.push(sectionId);
-        } else if (courseId) {
-            query += " WHERE l.SectionID IN (SELECT SectionID FROM Section WHERE CourseID = ?) ORDER BY l.PositionOrder";
-            params.push(courseId);
-        } else {
-            return res.status(400).json({ message: "Section ID or Course ID is required" });
-        }
-
-        const [lessons] = await pool.query(query, params);
-
-        // Get progress for each lesson if student is logged in
-        if (studentId) {
-            for (let i = 0; i < lessons.length; i++) {
-                const [progress] = await pool.query(
-                    "SELECT Completed, LastPosition, TimeSpent FROM LessonProgress WHERE StudentID = ? AND LessonID = ?",
-                    [studentId, lessons[i].LessonID]
-                );
-                lessons[i].progress = progress.length ? progress[0] : { Completed: false, LastPosition: 0, TimeSpent: 0 };
-            }
-        }
-
-        res.json(lessons);
-    } catch (e) { next(e); }
+  try {
+    const { CourseID, SectionID } = req.lessonParent;
+    res.json(await loadCourseLessons(CourseID, { sectionId: SectionID, studentId: req.user.studentId }));
+  } catch (e) {
+    next(e);
+  }
 }
 
-// GET single lesson with full details
+const loadNotes = async (studentId, lessonId) => {
+  const [notes] = await pool.query(
+    `SELECT NoteID, Content, VideoTimestamp, CreatedAt, UpdatedAt FROM StudentNotes
+     WHERE StudentID = ? AND LessonID = ? ORDER BY CreatedAt DESC, NoteID DESC`,
+    [studentId, lessonId]
+  );
+  return notes;
+};
+
 export async function getLessonById(req, res, next) {
-    try {
-        const { lessonId } = req.params;
-        const studentId = req.user?.studentId;
-
-        const [lesson] = await pool.query(
-            `SELECT l.LessonID, l.SectionID, s.Title AS SectionTitle, l.Title, l.ContentType, l.ContentURL, l.Notes AS Content, l.VideoURL, l.VideoDuration, l.LessonType, l.PositionOrder, l.CreatedAt
-             FROM Lesson l
-             LEFT JOIN Section s ON l.SectionID = s.SectionID
-             WHERE l.LessonID = ?`,
-            [lessonId]
-        );
-        if (!lesson.length) return res.status(404).json({ message: "Lesson not found" });
-
-        const lessonData = lesson[0];
-        console.log('Lesson lookup:', {
-            lessonId,
-            sectionId: lessonData.SectionID,
-            sectionTitle: lessonData.SectionTitle || null,
-            contentLength: lessonData.Content ? String(lessonData.Content).length : 0
-        });
-
-        // Get progress if student is logged in
-        if (studentId) {
-            const [progress] = await pool.query(
-                "SELECT Completed, LastPosition, TimeSpent FROM LessonProgress WHERE StudentID = ? AND LessonID = ?",
-                [studentId, lessonId]
-            );
-            lessonData.progress = progress.length ? progress[0] : { Completed: false, LastPosition: 0, TimeSpent: 0 };
-
-            // Get student notes for this lesson
-            const [notes] = await pool.query(
-                "SELECT NoteID, Content, VideoTimestamp, CreatedAt FROM StudentNotes WHERE StudentID = ? AND LessonID = ? ORDER BY CreatedAt DESC",
-                [studentId, lessonId]
-            );
-            lessonData.studentNotes = notes;
-        }
-
-        res.json(lessonData);
-    } catch (e) { next(e); }
+  try {
+    const { studentId } = req.user;
+    const [lesson] = await presentLessons([req.lesson], studentId);
+    if (studentId) lesson.studentNotes = await loadNotes(studentId, lesson.LessonID);
+    res.json(lesson);
+  } catch (e) {
+    next(e);
+  }
 }
 
-// POST create lesson (teacher only)
+// Returns only the columns present in the body, so updates leave everything else untouched.
+const readLessonFields = (body) => {
+  const contentURL = parseUrl(readField(body, "ContentURL"), "Content URL");
+  const videoURL = parseUrl(readField(body, "VideoURL"), "Video URL");
+  const contentType = readField(body, "ContentType");
+  const lessonType = readField(body, "LessonType");
+  const notes = readField(body, "Notes");
+  const duration = readField(body, "VideoDuration");
+
+  const fields = {
+    ContentType: contentType === undefined ? undefined : lookup(CONTENT_TYPES, contentType),
+    // Players read ContentURL, so a video link sent on its own fills both columns.
+    ContentURL: contentURL || (videoURL === undefined ? contentURL : videoURL),
+    VideoURL: videoURL,
+    VideoDuration: parseInteger(duration === undefined ? body?.duration : duration, "Video duration"),
+    Notes: parseText(notes === undefined ? readField(body, "Content") : notes, "Lesson content"),
+    LessonType: lessonType === undefined ? undefined : lookup(LESSON_TYPES, lessonType) || "Mixed",
+    PositionOrder: parseInteger(readField(body, "PositionOrder"), "Position", { min: 1 }) || undefined
+  };
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
+};
+
 export async function createLesson(req, res, next) {
-    try {
-        const { sectionId } = req.params;
+  try {
+    const { CourseID, SectionID } = req.lessonParent;
+    if (!SectionID) throw badRequest("Section ID is required");
 
-        console.log('🎓 [POST /lessons] Creating lesson');
-        console.log('   Section ID from params:', sectionId);
-        console.log('   User:', req.user ? `${req.user.teacherId}` : 'anonymous');
-        console.log('   Body:', req.body);
+    const title = parseText(readField(req.body, "Title") ?? null, "Lesson title", { max: 150, required: true });
+    const fields = readLessonFields(req.body);
 
-        // Validate sectionId exists
-        if (!sectionId) {
-            console.error('❌ sectionId is missing from params');
-            return res.status(400).json({ message: 'Section ID is required' });
-        }
-
-        // Validate req.user exists
-        if (!req.user) {
-            console.error('❌ req.user is missing - authorization failed');
-            return res.status(401).json({ message: 'User not authenticated' });
-        }
-
-        // Accept both Title/title and different casings from client
-        const title = req.body.Title || req.body.title || null;
-        const contentType = normalizeContentType(req.body.ContentType || req.body.contentType || req.body.content, {
-            contentURL: req.body.ContentURL || req.body.contentURL || req.body.videoURL || null,
-            notes: req.body.Notes || req.body.notes || null
-        });
-        const contentURL = req.body.ContentURL || req.body.contentURL || req.body.contentURL || null;
-        const videoURL = req.body.VideoURL || req.body.videoURL || null;
-        const videoDuration = req.body.VideoDuration || req.body.videoDuration || req.body.duration || null;
-        const notes = req.body.Notes || req.body.notes || null;
-        const lessonType = normalizeLessonType(req.body.LessonType || req.body.lessonType);
-        let positionOrder = req.body.PositionOrder || req.body.positionOrder || null;
-        const teacherId = req.user?.teacherId;
-
-        console.log('🎓 Lesson Creation Request:');
-        console.log('  Section ID:', sectionId);
-        console.log('  Title:', title);
-        console.log('  Content Type:', contentType);
-        console.log('  Teacher ID:', teacherId);
-        console.log('  Request Body:', req.body);
-        console.log('  req.user:', req.user);
-
-        if (!teacherId) {
-            console.error('❌ teacherId missing from req.user');
-            return res.status(401).json({ message: 'Authentication required - teacher ID not found in token' });
-        }
-
-        if (!title || !String(title).trim()) {
-            return res.status(400).json({ message: 'Lesson title is required' });
-        }
-
-        // Verify section belongs to teacher's course
-        const [section] = await pool.query(
-            "SELECT s.SectionID, c.TeacherID FROM Section s JOIN Course c ON s.CourseID = c.CourseID WHERE s.SectionID = ?",
-            [sectionId]
+    const lessonId = await withTransaction(async (connection) => {
+      if (!fields.PositionOrder) {
+        const [rows] = await connection.query(
+          "SELECT COALESCE(MAX(PositionOrder), 0) + 1 AS NextPosition FROM Lesson WHERE SectionID = ?",
+          [SectionID]
         );
-        if (!section.length || section[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
+        fields.PositionOrder = rows[0].NextPosition;
+      }
+      const [result] = await connection.query("INSERT INTO Lesson SET ?", [
+        {
+          ContentType: fields.ContentURL ? "Video" : "Text",
+          LessonType: "Mixed",
+          ...fields,
+          Title: title,
+          SectionID
         }
+      ]);
+      await recalculateProgress(connection, CourseID);
+      return result.insertId;
+    });
 
-        // Auto-calc position if not provided
-        if (!positionOrder) {
-            const [posRes] = await pool.query("SELECT MAX(PositionOrder) as MaxPos FROM Lesson WHERE SectionID = ?", [sectionId]);
-            positionOrder = (posRes[0].MaxPos || 0) + 1;
-        }
-
-        // Use ContentURL for the URL (combined video and content storage)
-        const lessonURL = contentURL || videoURL;
-
-        console.log('  Position Order:', positionOrder);
-        console.log('  Lesson URL:', lessonURL || '(will be set on video upload)');
-
-        const [result] = await pool.query(
-            `INSERT INTO Lesson
-             (SectionID, Title, ContentType, ContentURL, VideoURL, VideoDuration, Notes, LessonType, PositionOrder)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [
-                sectionId,
-                title,
-                contentType,
-                lessonURL,
-                videoURL,
-                videoDuration,
-                notes,
-                lessonType,
-                positionOrder
-            ]
-        );
-
-        console.log('✅ Lesson created successfully. ID:', result.insertId);
-        res.status(201).json({ 
-            lessonId: result.insertId,
-            LessonID: result.insertId, 
-            message: "Lesson created successfully" 
-        });
-    } catch (e) {
-        console.error('❌ Lesson creation error:', e.message);
-        console.error('   Stack:', e.stack);
-        console.error('   Full error:', e);
-        next(e);
-    }
+    res.status(201).json({ lessonId, LessonID: lessonId, message: "Lesson created successfully" });
+  } catch (e) {
+    next(e);
+  }
 }
 
-// PUT update lesson (teacher only)
 export async function updateLesson(req, res, next) {
-    try {
-        const { lessonId } = req.params;
-        // Support multiple casings
-        const title = req.body.Title || req.body.title || null;
-        // Log incoming update request for debugging
-        console.log('PUT /lessons/:lessonId request params:', req.params);
-        console.log('PUT /lessons/:lessonId request body:', req.body);
+  try {
+    const { lesson } = req;
+    const title = parseText(readField(req.body, "Title"), "Lesson title", { max: 150, required: true });
+    const fields = { ...readLessonFields(req.body), ...(title !== undefined && { Title: title }) };
+    if (!Object.keys(fields).length) throw badRequest("No lesson fields to update");
 
-        const contentType = normalizeContentType(req.body.ContentType || req.body.contentType, {
-            contentURL: req.body.ContentURL || req.body.contentURL || req.body.videoURL || null,
-            notes: req.body.Notes || req.body.notes || null
-        });
-        const contentURL = req.body.ContentURL || req.body.contentURL || null;
-        const videoURL = req.body.VideoURL || req.body.videoURL || null;
-        const videoDuration = req.body.VideoDuration || req.body.videoDuration || req.body.duration || null;
-        const notes = req.body.Notes || req.body.notes || null;
-        const lessonType = normalizeLessonType(req.body.LessonType || req.body.lessonType);
+    // When both columns hold the same link, replacing one must not leave the old video in the other.
+    if (fields.ContentURL !== undefined && fields.VideoURL === undefined && lesson.VideoURL === lesson.ContentURL) {
+      fields.VideoURL = fields.ContentURL;
+    }
 
-        console.log('Normalized values prior to DB update:', { title, contentType, lessonType, notes, videoURL: req.body.VideoURL || req.body.videoURL });
-        const positionOrder = req.body.PositionOrder || req.body.positionOrder || null;
-        const teacherId = req.user.teacherId;
+    await pool.query("UPDATE Lesson SET ? WHERE LessonID = ?", [fields, lesson.LessonID]);
 
-        // Verify lesson belongs to teacher's course
-        const [lesson] = await pool.query(
-            "SELECT l.LessonID, c.TeacherID FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID JOIN Course c ON s.CourseID = c.CourseID WHERE l.LessonID = ?",
-            [lessonId]
-        );
-        if (!lesson.length || lesson[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        // Use ContentURL for both video and content storage
-        const lessonURL = contentURL || videoURL;
-
-        await pool.query(
-            `UPDATE Lesson SET Title = COALESCE(?, Title), ContentType = COALESCE(?, ContentType), ContentURL = COALESCE(?, ContentURL),
-                             VideoURL = COALESCE(?, VideoURL), VideoDuration = COALESCE(?, VideoDuration), Notes = COALESCE(?, Notes),
-                             LessonType = COALESCE(?, LessonType), PositionOrder = COALESCE(?, PositionOrder) WHERE LessonID = ?`,
-            [title, contentType, lessonURL, videoURL, videoDuration, notes, lessonType, positionOrder, lessonId]
-        );
-        res.json({ ok: true, message: "Lesson updated successfully" });
-    } catch (e) { next(e); }
+    const current = { ...lesson, ...fields };
+    const inUse = [current.ContentURL, current.VideoURL];
+    new Set([lesson.ContentURL, lesson.VideoURL]).forEach((url) => {
+      if (url && !inUse.includes(url)) deleteLessonVideoFile(lesson, url);
+    });
+    res.json({ ok: true, message: "Lesson updated successfully" });
+  } catch (e) {
+    next(e);
+  }
 }
 
-// DELETE lesson
 export async function deleteLesson(req, res, next) {
-    try {
-        const { lessonId } = req.params;
-        const teacherId = req.user.teacherId;
-
-        // Verify lesson belongs to teacher's course
-        const [lesson] = await pool.query(
-            "SELECT l.LessonID, c.TeacherID FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID JOIN Course c ON s.CourseID = c.CourseID WHERE l.LessonID = ?",
-            [lessonId]
-        );
-        if (!lesson.length || lesson[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        await pool.query("DELETE FROM Lesson WHERE LessonID = ?", [lessonId]);
-        res.json({ ok: true, message: "Lesson deleted successfully" });
-    } catch (e) { next(e); }
+  try {
+    const { lesson } = req;
+    await withTransaction(async (connection) => {
+      await connection.query("UPDATE ActivityLog SET LessonID = NULL WHERE LessonID = ?", [lesson.LessonID]);
+      await connection.query("DELETE FROM Lesson WHERE LessonID = ?", [lesson.LessonID]);
+      await recalculateProgress(connection, lesson.CourseID);
+    });
+    await deleteLessonFiles(lesson);
+    res.json({ ok: true, message: "Lesson deleted successfully" });
+  } catch (e) {
+    next(e);
+  }
 }
 
-// PUT update lesson progress (student)
-export async function updateLessonProgress(req, res, next) {
-    try {
-        const { lessonId } = req.params;
-        const studentId = req.user.studentId;
-        const { Completed, LastPosition, TimeSpent } = req.body;
-
-        // Check if progress record exists
-        const [existing] = await pool.query(
-            "SELECT ProgressID FROM LessonProgress WHERE StudentID = ? AND LessonID = ?",
-            [studentId, lessonId]
-        );
-
-        if (existing.length) {
-            // Update existing progress
-            await pool.query(
-                `UPDATE LessonProgress SET Completed = ?, LastPosition = ?, TimeSpent = TimeSpent + ?
-                 WHERE StudentID = ? AND LessonID = ?`,
-                [Completed || false, LastPosition || 0, TimeSpent || 0, studentId, lessonId]
-            );
-        } else {
-            // Create new progress record
-            await pool.query(
-                `INSERT INTO LessonProgress (StudentID, LessonID, Completed, LastPosition, TimeSpent, CompletedAt)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                [studentId, lessonId, Completed || false, LastPosition || 0, TimeSpent || 0, Completed ? new Date() : null]
-            );
-        }
-
-        res.json({ ok: true, message: "Progress updated successfully" });
-    } catch (e) { next(e); }
-}
-
-// POST save student notes
-export async function saveStudentNote(req, res, next) {
-    try {
-        const { lessonId } = req.params;
-        const studentId = req.user.studentId;
-        const { Content, VideoTimestamp } = req.body;
-
-        if (!Content) {
-            return res.status(400).json({ message: "Note content is required" });
-        }
-
-        const [result] = await pool.query(
-            `INSERT INTO StudentNotes (StudentID, LessonID, Content, VideoTimestamp)
-             VALUES (?, ?, ?, ?)`,
-            [studentId, lessonId, Content, VideoTimestamp || null]
-        );
-
-        res.status(201).json({
-            NoteID: result.insertId,
-            message: "Note saved successfully"
-        });
-    } catch (e) { next(e); }
-}
-
-// GET student notes for a lesson
-export async function getStudentNotes(req, res, next) {
-    try {
-        const { lessonId } = req.params;
-        const studentId = req.user.studentId;
-
-        const [notes] = await pool.query(
-            "SELECT NoteID, Content, VideoTimestamp, CreatedAt FROM StudentNotes WHERE StudentID = ? AND LessonID = ? ORDER BY CreatedAt DESC",
-            [studentId, lessonId]
-        );
-
-        res.json(notes);
-    } catch (e) { next(e); }
-}
-
-// PUT update student note
-export async function updateStudentNote(req, res, next) {
-    try {
-        const { noteId } = req.params;
-        const studentId = req.user.studentId;
-        const { Content } = req.body;
-
-        // Verify note belongs to student
-        const [note] = await pool.query(
-            "SELECT NoteID FROM StudentNotes WHERE NoteID = ? AND StudentID = ?",
-            [noteId, studentId]
-        );
-
-        if (!note.length) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        await pool.query(
-            "UPDATE StudentNotes SET Content = ? WHERE NoteID = ?",
-            [Content, noteId]
-        );
-
-        res.json({ ok: true, message: "Note updated successfully" });
-    } catch (e) { next(e); }
-}
-
-// DELETE student note
-export async function deleteStudentNote(req, res, next) {
-    try {
-        const { noteId } = req.params;
-        const studentId = req.user.studentId;
-
-        // Verify note belongs to student
-        const [note] = await pool.query(
-            "SELECT NoteID FROM StudentNotes WHERE NoteID = ? AND StudentID = ?",
-            [noteId, studentId]
-        );
-
-        if (!note.length) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        await pool.query("DELETE FROM StudentNotes WHERE NoteID = ?", [noteId]);
-        res.json({ ok: true, message: "Note deleted successfully" });
-    } catch (e) { next(e); }
-}
-
-// GET lesson view count (for analytics)
 export async function getLessonViews(req, res, next) {
-    try {
-        const { lessonId } = req.params;
-
-        const [views] = await pool.query(
-            "SELECT COUNT(*) as ViewCount FROM ActivityLog WHERE ActivityType = 'LessonView' AND LessonID = ?",
-            [lessonId]
-        );
-        res.json(views[0] || { ViewCount: 0 });
-    } catch (e) { next(e); }
+  try {
+    const [rows] = await pool.query(
+      "SELECT COUNT(*) AS ViewCount FROM ActivityLog WHERE ActivityType = 'LessonView' AND LessonID = ?",
+      [req.lesson.LessonID]
+    );
+    res.json(rows[0]);
+  } catch (e) {
+    next(e);
+  }
 }
 
-// ==================== VIDEO LECTURE MANAGEMENT ====================
+// ==================== PROGRESS ====================
 
-// POST upload lecture video
+export async function updateLessonProgress(req, res, next) {
+  try {
+    const { LessonID, CourseID } = req.lesson;
+    const { studentId } = req.user;
+    const completed = readField(req.body, "Completed") ?? null;
+    if (completed !== null && ![true, false, 0, 1].includes(completed)) throw badRequest("Completed must be true or false");
+    const lastPosition = parseInteger(readField(req.body, "LastPosition"), "Last position") ?? null;
+    const timeSpent = parseInteger(readField(req.body, "TimeSpent"), "Time spent") ?? 0;
+
+    const progress = await withTransaction(async (connection) => {
+      await lockEnrollment(connection, studentId, CourseID);
+      await connection.query("INSERT IGNORE INTO LessonProgress (StudentID, LessonID) VALUES (?, ?)", [studentId, LessonID]);
+      // MySQL assigns left to right, so CompletedAt sees the new value of Completed. TimeSpent is an increment.
+      await connection.query(
+        `UPDATE LessonProgress
+         SET Completed = COALESCE(?, Completed),
+             LastPosition = COALESCE(?, LastPosition),
+             TimeSpent = COALESCE(TimeSpent, 0) + ?,
+             CompletedAt = IF(Completed, COALESCE(CompletedAt, NOW()), NULL)
+         WHERE StudentID = ? AND LessonID = ?`,
+        [completed, lastPosition, timeSpent, studentId, LessonID]
+      );
+      await recalculateProgress(connection, CourseID, { studentId, reopen: completed === false || completed === 0 });
+      await recordLessonViews(connection, studentId, CourseID, [LessonID]);
+      return getProgressPercentage(connection, studentId, CourseID);
+    });
+
+    res.json({ ok: true, ProgressPercentage: progress, message: "Progress updated successfully" });
+  } catch (e) {
+    next(e);
+  }
+}
+
+// ==================== STUDENT NOTES ====================
+
+export async function getStudentNotes(req, res, next) {
+  try {
+    res.json(await loadNotes(req.user.studentId, req.lesson.LessonID));
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function saveStudentNote(req, res, next) {
+  try {
+    const content = parseText(readField(req.body, "Content") ?? null, "Note content", { required: true });
+    const timestamp = parseInteger(readField(req.body, "VideoTimestamp"), "Video timestamp") ?? null;
+    const [result] = await pool.query(
+      "INSERT INTO StudentNotes (StudentID, LessonID, Content, VideoTimestamp) VALUES (?, ?, ?, ?)",
+      [req.user.studentId, req.lesson.LessonID, content, timestamp]
+    );
+    res.status(201).json({ NoteID: result.insertId, message: "Note saved successfully" });
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function updateStudentNote(req, res, next) {
+  try {
+    const content = parseText(readField(req.body, "Content") ?? null, "Note content", { required: true });
+    const [result] = await pool.query(
+      "UPDATE StudentNotes SET Content = ? WHERE NoteID = ? AND LessonID = ? AND StudentID = ?",
+      [content, req.params.noteId, req.lesson.LessonID, req.user.studentId]
+    );
+    if (!result.affectedRows) return res.status(404).json({ message: "Note not found" });
+    res.json({ ok: true, message: "Note updated successfully" });
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function deleteStudentNote(req, res, next) {
+  try {
+    const [result] = await pool.query("DELETE FROM StudentNotes WHERE NoteID = ? AND LessonID = ? AND StudentID = ?", [
+      req.params.noteId,
+      req.lesson.LessonID,
+      req.user.studentId
+    ]);
+    if (!result.affectedRows) return res.status(404).json({ message: "Note not found" });
+    res.json({ ok: true, message: "Note deleted successfully" });
+  } catch (e) {
+    next(e);
+  }
+}
+
+// ==================== VIDEOS ====================
+
+const videoUrls = (lesson) => [...new Set([lesson.ContentURL, lesson.VideoURL])].filter((url) => url?.includes("/uploads/videos/"));
+
+const presentVideo = (url) => {
+  const name = path.posix.basename(url);
+  return { videoId: name, fileName: name, fileURL: url };
+};
+
+export function getLessonVideos(req, res) {
+  res.json(videoUrls(req.lesson).map(presentVideo));
+}
+
 export async function uploadLessonVideo(req, res, next) {
-    try {
-        const { courseId, lectureId } = req.params;
-        const teacherId = req.user.teacherId;
+  try {
+    if (!req.file) throw badRequest("No video file uploaded");
+    const { lesson } = req;
+    const fileURL = `/uploads/videos/${lesson.CourseID}/${lesson.LessonID}/${req.file.filename}`;
 
-        if (!req.file) {
-            return res.status(400).json({ message: "No video file uploaded" });
-        }
+    await pool.query("UPDATE Lesson SET ContentURL = ?, VideoURL = ?, ContentType = 'Video' WHERE LessonID = ?", [
+      fileURL,
+      fileURL,
+      lesson.LessonID
+    ]);
+    videoUrls(lesson).forEach((url) => deleteLessonVideoFile(lesson, url));
 
-        // Verify lesson belongs to teacher's course
-        const [lesson] = await pool.query(
-            `SELECT l.LessonID, s.CourseID, c.TeacherID 
-             FROM Lesson l 
-             JOIN Section s ON l.SectionID = s.SectionID 
-             JOIN Course c ON s.CourseID = c.CourseID 
-             WHERE l.LessonID = ? AND c.CourseID = ?`,
-            [lectureId, courseId]
-        );
-
-        if (!lesson.length || lesson[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        // Calculate video duration (basic - you might want to use ffmpeg in production)
-        const fileUrl = `/uploads/videos/${courseId}/${lectureId}/${req.file.filename}`;
-
-        // Store video metadata in database if you have a LessonVideo table
-        // For now, just return the file URL
-        res.status(201).json({
-            message: "Video uploaded successfully",
-            videoId: `${courseId}_${lectureId}_${req.file.filename}`,
-            fileName: req.file.originalname,
-            fileURL: fileUrl,
-            fileSize: req.file.size,
-            uploadedAt: new Date().toISOString()
-        });
-    } catch (e) { next(e); }
+    res.status(201).json({
+      message: "Video uploaded successfully",
+      ...presentVideo(fileURL),
+      fileName: req.file.originalname,
+      fileSize: req.file.size,
+      ContentURL: fileURL,
+      VideoURL: fileURL,
+      uploadedAt: new Date().toISOString()
+    });
+  } catch (e) {
+    deleteFile(req.file?.path);
+    next(e);
+  }
 }
 
-// GET all videos for a lesson
-export async function getLessonVideos(req, res, next) {
-    try {
-        const { courseId, lectureId } = req.params;
-
-        // Read videos from filesystem (since we don't have a LessonVideo table)
-        const fs = await import('fs').then(m => m.default);
-        const path = await import('path').then(m => m.default);
-        const videoDirPath = path.join(process.cwd(), `uploads/videos/${courseId}/${lectureId}`);
-
-        if (!fs.existsSync(videoDirPath)) {
-            return res.json([]);
-        }
-
-        const files = fs.readdirSync(videoDirPath);
-        const videos = files.map(file => ({
-            videoId: file,
-            fileName: file,
-            fileURL: `/uploads/videos/${courseId}/${lectureId}/${file}`,
-            uploadedAt: fs.statSync(path.join(videoDirPath, file)).birthtime
-        }));
-
-        res.json(videos);
-    } catch (e) { next(e); }
-}
-
-// DELETE a video
 export async function deleteVideo(req, res, next) {
-    try {
-        const { courseId, lectureId, videoId } = req.params;
-        const teacherId = req.user.teacherId;
+  try {
+    const { lesson } = req;
+    const removed = videoUrls(lesson).filter((url) => path.posix.basename(url) === req.params.videoId);
+    if (!removed.length) return res.status(404).json({ message: "Video not found" });
 
-        // Verify teacher owns this course
-        const [lesson] = await pool.query(
-            `SELECT l.LessonID, c.TeacherID 
-             FROM Lesson l 
-             JOIN Section s ON l.SectionID = s.SectionID 
-             JOIN Course c ON s.CourseID = c.CourseID 
-             WHERE l.LessonID = ? AND c.CourseID = ?`,
-            [lectureId, courseId]
-        );
-
-        if (!lesson.length || lesson[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        const fs = await import('fs').then(m => m.default);
-        const path = await import('path').then(m => m.default);
-        const filePath = path.join(process.cwd(), `uploads/videos/${courseId}/${lectureId}/${videoId}`);
-
-        if (fs.existsSync(filePath)) {
-            fs.unlinkSync(filePath);
-        }
-
-        res.json({ ok: true, message: "Video deleted successfully" });
-    } catch (e) { next(e); }
+    await pool.query(
+      `UPDATE Lesson SET ContentURL = IF(ContentURL IN (?), NULL, ContentURL), VideoURL = IF(VideoURL IN (?), NULL, VideoURL)
+       WHERE LessonID = ?`,
+      [removed, removed, lesson.LessonID]
+    );
+    removed.forEach((url) => deleteLessonVideoFile(lesson, url));
+    res.json({ ok: true, message: "Video deleted successfully" });
+  } catch (e) {
+    next(e);
+  }
 }
 
-// ==================== LESSON DOCUMENTS MANAGEMENT ====================
+// ==================== DOCUMENTS ====================
 
-// POST upload lesson document (teacher notes, resources)
+// Applies change(documents) under a row lock, so simultaneous uploads do not overwrite each other's entry.
+const changeDocuments = (lessonId, change) =>
+  withTransaction(async (connection) => {
+    const [rows] = await connection.query("SELECT ResourceFiles FROM Lesson WHERE LessonID = ? FOR UPDATE", [lessonId]);
+    const documents = change(parseDocuments(rows[0]?.ResourceFiles));
+    await connection.query("UPDATE Lesson SET ResourceFiles = ? WHERE LessonID = ?", [JSON.stringify(documents), lessonId]);
+  });
+
+export function getLessonDocuments(req, res) {
+  res.json(parseDocuments(req.lesson.ResourceFiles));
+}
+
 export async function uploadLessonDocument(req, res, next) {
-    try {
-        const { courseId, lectureId } = req.params;
-        const teacherId = req.user.teacherId;
-
-        if (!req.file) {
-            return res.status(400).json({ message: "No document file uploaded" });
-        }
-
-        // Verify lesson belongs to teacher's course
-        const [lesson] = await pool.query(
-            `SELECT l.LessonID, c.TeacherID 
-             FROM Lesson l 
-             JOIN Section s ON l.SectionID = s.SectionID 
-             JOIN Course c ON s.CourseID = c.CourseID 
-             WHERE l.LessonID = ? AND c.CourseID = ?`,
-            [lectureId, courseId]
-        );
-
-        if (!lesson.length || lesson[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        const fileUrl = `/uploads/documents/${courseId}/${req.file.filename}`;
-
-        res.status(201).json({
-            message: "Document uploaded successfully",
-            docId: `${courseId}_${req.file.filename}`,
-            fileName: req.file.originalname,
-            fileURL: fileUrl,
-            fileSize: req.file.size,
-            uploadedAt: new Date().toISOString()
-        });
-    } catch (e) { next(e); }
+  try {
+    if (!req.file) throw badRequest("No document file uploaded");
+    const { LessonID, CourseID } = req.lesson;
+    const document = {
+      docId: req.file.filename,
+      fileName: req.file.originalname,
+      fileURL: `/uploads/documents/${CourseID}/${req.file.filename}`
+    };
+    await changeDocuments(LessonID, (documents) => [...documents, document]);
+    res.status(201).json({
+      message: "Document uploaded successfully",
+      ...document,
+      fileSize: req.file.size,
+      uploadedAt: new Date().toISOString()
+    });
+  } catch (e) {
+    deleteFile(req.file?.path);
+    next(e);
+  }
 }
 
-// GET all documents for a lesson/course
-export async function getLessonDocuments(req, res, next) {
-    try {
-        const { courseId, lectureId } = req.params;
-
-        const fs = await import('fs').then(m => m.default);
-        const path = await import('path').then(m => m.default);
-        const docDirPath = path.join(process.cwd(), `uploads/documents/${courseId}`);
-
-        if (!fs.existsSync(docDirPath)) {
-            return res.json([]);
-        }
-
-        const files = fs.readdirSync(docDirPath);
-        const documents = files.map(file => ({
-            docId: file,
-            fileName: file,
-            fileURL: `/uploads/documents/${courseId}/${file}`,
-            uploadedAt: fs.statSync(path.join(docDirPath, file)).birthtime
-        }));
-
-        res.json(documents);
-    } catch (e) { next(e); }
-}
-
-// DELETE a document
 export async function deleteDocument(req, res, next) {
-    try {
-        const { courseId, lectureId, docId } = req.params;
-        const teacherId = req.user.teacherId;
-
-        // Verify teacher owns this course
-        const [lesson] = await pool.query(
-            `SELECT l.LessonID, c.TeacherID 
-             FROM Lesson l 
-             JOIN Section s ON l.SectionID = s.SectionID 
-             JOIN Course c ON s.CourseID = c.CourseID 
-             WHERE l.LessonID = ? AND c.CourseID = ?`,
-            [lectureId, courseId]
-        );
-
-        if (!lesson.length || lesson[0].TeacherID !== teacherId) {
-            return res.status(403).json({ message: "Unauthorized" });
-        }
-
-        const fs = await import('fs').then(m => m.default);
-        const path = await import('path').then(m => m.default);
-        const filePath = path.join(process.cwd(), `uploads/documents/${courseId}/${docId}`);
-
-        if (fs.existsSync(filePath)) {
-            fs.unlinkSync(filePath);
-        }
-
-        res.json({ ok: true, message: "Document deleted successfully" });
-    } catch (e) { next(e); }
-}
-
-// ==================== STUDENT NOTES SUBMISSION ====================
-
-// POST upload student notes/documents
-export async function uploadStudentNotes(req, res, next) {
-    try {
-        const { courseId, lectureId } = req.params;
-        const studentId = req.user.studentId;
-
-        if (!req.file) {
-            return res.status(400).json({ message: "No file uploaded" });
-        }
-
-        // Verify student is enrolled in course
-        const [enrolled] = await pool.query(
-            `SELECT e.EnrollmentID FROM Enrollment e 
-             JOIN Course c ON e.CourseID = c.CourseID 
-             WHERE e.StudentID = ? AND c.CourseID = ?`,
-            [studentId, courseId]
-        );
-
-        if (!enrolled.length) {
-            return res.status(403).json({ message: "Not enrolled in this course" });
-        }
-
-        const fileUrl = `/uploads/documents/${courseId}/lecture_${lectureId}_submissions/${req.file.filename}`;
-
-        res.status(201).json({
-            message: "Notes submitted successfully",
-            noteId: `${studentId}_${lectureId}_${req.file.filename}`,
-            fileName: req.file.originalname,
-            fileURL: fileUrl,
-            fileSize: req.file.size,
-            submittedAt: new Date().toISOString()
-        });
-    } catch (e) { next(e); }
+  try {
+    const { lesson } = req;
+    let removed;
+    await changeDocuments(lesson.LessonID, (documents) => {
+      removed = documents.find((document) => document.docId === req.params.docId);
+      if (!removed) throw Object.assign(new Error("Document not found"), { status: 404 });
+      return documents.filter((document) => document !== removed);
+    });
+    deleteDocumentFile(lesson, removed.fileURL);
+    res.json({ ok: true, message: "Document deleted successfully" });
+  } catch (e) {
+    next(e);
+  }
 }
