@@ -12,6 +12,8 @@ import FileUpload from './FileUpload';
 import { countOf } from '../../utils/format';
 import PublishButton from './PublishButton';
 
+const IMAGE_FILES = { extensions: ['.jpg', '.jpeg', '.png', '.webp'], maxSizeMb: 2 };
+
 function ThumbnailCard({ course, onChanged }) {
   return (
     <Card>
@@ -28,8 +30,7 @@ function ThumbnailCard({ course, onChanged }) {
       <FileUpload
         buttonLabel={course.ThumbnailURL ? 'Replace image' : 'Upload image'}
         hint="JPG, PNG or WebP, up to 2 MB. Wide images fit best."
-        extensions={['.jpg', '.jpeg', '.png', '.webp']}
-        maxSizeMb={2}
+        rules={IMAGE_FILES}
         upload={(file, onProgress) => coursesAPI.uploadThumbnail(course.CourseID, file, onProgress)}
         onUploaded={onChanged}
       />
@@ -60,7 +61,7 @@ function DeleteCard({ course }) {
   const hasStudents = course.StudentCount > 0;
 
   return (
-    <Card>
+    <Card className="border-danger">
       <CardHeader>
         <CardTitle>Delete course</CardTitle>
       </CardHeader>
@@ -103,6 +104,7 @@ export default function SettingsTab({ course, reload }) {
       <Card className="lg:col-span-2">
         <CardHeader>
           <CardTitle>Course details</CardTitle>
+          <p className="mt-1 text-sm text-text-muted">Students read this before they enroll.</p>
         </CardHeader>
         <CourseForm course={course} submitLabel="Save details" onSave={save} />
       </Card>

@@ -5,6 +5,7 @@ import { assignmentsAPI, coursesAPI } from '../../api/services';
 import { countOf, formatDate } from '../../utils/format';
 import GradeModal from '../../components/teacher/GradeModal';
 import SubmissionCard from '../../components/teacher/SubmissionCard';
+import useTour from '../../components/tour/useTour';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
 import PageHeader from '../../components/ui/PageHeader';
@@ -55,23 +56,25 @@ function SubmissionList({ assignment, submissions, onSaved }) {
 
   return (
     <>
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+      <div data-tour="submission-totals" className="mb-6 grid gap-4 sm:grid-cols-3">
         <StatCard icon="clipboard" label="Submissions" value={submissions.length} />
         <StatCard icon="clock" label="To grade" value={submissions.length - graded.length} />
         <StatCard icon="chart" label="Average marks" value={averageMarks(graded)} />
       </div>
-      <Select
-        label="Show"
-        className="mb-4 sm:max-w-60"
-        placeholder={null}
-        options={FILTER_OPTIONS}
-        value={filter}
-        onChange={(event) => setFilter(event.target.value)}
-      />
+      <div data-tour="submission-filter" className="mb-4 sm:max-w-60">
+        <Select
+          label="Show"
+          className=""
+          placeholder={null}
+          options={FILTER_OPTIONS}
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+        />
+      </div>
       {visible.length === 0 ? (
         <EmptyState icon="check-circle" title={filter === 'graded' ? 'Nothing graded yet' : 'Everything is graded'} />
       ) : (
-        <ul className="space-y-4">
+        <ul data-tour="submission-list" className="space-y-4">
           {visible.map((submission) => (
             <li key={submission.SubmissionID}>
               <SubmissionCard
@@ -101,6 +104,23 @@ export default function Submissions() {
     () => loadSubmissions(courseId, assignmentId),
     [courseId, assignmentId]
   );
+  useTour('teacher-submissions', [
+    {
+      target: '[data-tour="submission-totals"]',
+      title: 'How far you are',
+      text: 'See how many students handed in work and how much is left to grade.',
+    },
+    {
+      target: '[data-tour="submission-filter"]',
+      title: 'Show only what you need',
+      text: 'Choose "To grade" to see only the work you have not marked yet.',
+    },
+    {
+      target: '[data-tour="submission-list"]',
+      title: 'Read and grade',
+      text: 'Open the work, then press "Grade submission" to give marks and feedback.',
+    },
+  ]);
   const assignment = data?.assignment;
   const subtitle =
     assignment &&

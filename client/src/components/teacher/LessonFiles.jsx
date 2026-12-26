@@ -1,20 +1,16 @@
 import { useState } from 'react';
 import { fileUrl } from '../../api/http';
 import { lessonsAPI } from '../../api/services';
+import { DOCUMENT_FILES, VIDEO_FILES } from '../content/fileRules';
 import Icon from '../ui/Icon';
 import ActionDialog from './ActionDialog';
 import FileUpload from './FileUpload';
 import IconButton from './IconButton';
 import { lessonKind, uploadedVideoUrl } from './lessonContent';
 
-const VIDEO_EXTENSIONS = ['.mp4', '.m4v', '.webm', '.ogv', '.ogg', '.mov'];
-const DOCUMENT_EXTENSIONS = [
-  '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.zip', '.txt', '.md', '.jpg', '.jpeg', '.png', '.webp',
-];
-
 function FileRow({ icon, name, url, onDelete }) {
   return (
-    <li className="flex items-center gap-3 rounded-lg border border-border px-3 py-2">
+    <li className="flex items-center gap-3 rounded-lg border border-border bg-surface-input px-3 py-2">
       <Icon name={icon} className="h-5 w-5 shrink-0 text-primary" />
       <a
         href={fileUrl(url)}
@@ -65,9 +61,8 @@ export default function LessonFiles({ sectionId, lesson, onChanged }) {
           )}
           <FileUpload
             buttonLabel={videoUrl ? 'Replace video' : 'Upload video'}
-            hint={`MP4, WebM, OGG or MOV, up to 500 MB.${!videoUrl && lesson.ContentURL ? ' Replaces the video link.' : ''}`}
-            extensions={VIDEO_EXTENSIONS}
-            maxSizeMb={500}
+            hint={`${VIDEO_FILES.hint}.${!videoUrl && lesson.ContentURL ? ' Replaces the video link.' : ''}`}
+            rules={VIDEO_FILES}
             upload={(file, onProgress) => lessonsAPI.uploadVideo(sectionId, lessonId, file, onProgress)}
             onUploaded={onChanged}
           />
@@ -95,9 +90,8 @@ export default function LessonFiles({ sectionId, lesson, onChanged }) {
         )}
         <FileUpload
           buttonLabel="Upload documents"
-          hint="PDF, Office, text, ZIP or image files, up to 100 MB each."
-          extensions={DOCUMENT_EXTENSIONS}
-          maxSizeMb={100}
+          hint={`${DOCUMENT_FILES.hint}.`}
+          rules={DOCUMENT_FILES}
           multiple
           upload={(file, onProgress) => lessonsAPI.uploadDocument(sectionId, lessonId, file, onProgress)}
           onUploaded={onChanged}

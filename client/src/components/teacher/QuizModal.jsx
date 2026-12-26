@@ -18,7 +18,7 @@ const validate = (values) =>
 /** Edits `quiz`, or adds one to the course when it is null. `onSaved(quizId)` runs after a successful save. */
 export default function QuizModal({ courseId, quiz, onSaved, onClose }) {
   const toast = useToast();
-  const { field, formError, saving, handleSubmit } = useForm({
+  const { field, formError, saving, isDirty, handleSubmit } = useForm({
     initial: {
       title: quiz?.Title ?? '',
       description: quiz?.Description ?? '',
@@ -47,7 +47,7 @@ export default function QuizModal({ courseId, quiz, onSaved, onClose }) {
     : 'In marks, not percent. Leave empty to pass at half marks.';
 
   return (
-    <Modal isOpen onClose={onClose} title={quiz ? 'Edit quiz' : 'Add a quiz'}>
+    <Modal isOpen onClose={onClose} isDirty={isDirty} title={quiz ? 'Edit quiz' : 'Add a quiz'}>
       <form onSubmit={handleSubmit} noValidate>
         <FormError message={formError} />
         <Input label="Title" required placeholder="HTML basics" {...field('title')} />

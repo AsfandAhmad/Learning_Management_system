@@ -25,7 +25,7 @@ const validate = (values) =>
 /** Edits `question`, or adds one to the quiz when it is null. */
 export default function QuestionModal({ courseId, quizId, question, onSaved, onClose }) {
   const toast = useToast();
-  const { field, formError, saving, handleSubmit } = useForm({
+  const { field, formError, saving, isDirty, handleSubmit } = useForm({
     initial: {
       QuestionText: question?.QuestionText ?? '',
       OptionA: question?.OptionA ?? '',
@@ -47,7 +47,7 @@ export default function QuestionModal({ courseId, quizId, question, onSaved, onC
   });
 
   return (
-    <Modal isOpen onClose={onClose} title={question ? 'Edit question' : 'Add a question'} size="lg">
+    <Modal isOpen onClose={onClose} isDirty={isDirty} title={question ? 'Edit question' : 'Add a question'}>
       <form onSubmit={handleSubmit} noValidate>
         <FormError message={formError} />
         <Textarea label="Question" required rows={3} {...field('QuestionText')} />

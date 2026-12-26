@@ -6,6 +6,7 @@ import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Card from '../ui/Card';
 import { formatDateTime } from '../../utils/format';
+import Initials from './Initials';
 
 function DownloadButton({ submission }) {
   const toast = useToast();
@@ -51,8 +52,9 @@ export default function SubmissionCard({ submission, maxMarks, onGrade }) {
   return (
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="break-words font-semibold text-text-dark">{FullName}</h2>
+        <Initials name={FullName} />
+        <div className="min-w-0 flex-1 basis-48">
+          <h2 className="break-words text-lg font-semibold text-text-dark">{FullName}</h2>
           <p className="break-words text-sm text-text-muted">{Email}</p>
           <p className="text-sm text-text-muted">
             Submitted {formatDateTime(submission.SubmittedAt)}
@@ -73,7 +75,7 @@ export default function SubmissionCard({ submission, maxMarks, onGrade }) {
 
       <div className="my-4 space-y-3">
         {SubmissionText && (
-          <p className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-surface-page p-4 text-text-dark">
+          <p className="max-h-80 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-input p-4 text-text-dark">
             {SubmissionText}
           </p>
         )}
@@ -82,9 +84,9 @@ export default function SubmissionCard({ submission, maxMarks, onGrade }) {
       </div>
 
       {Feedback && (
-        <div className="mb-4 border-l-4 border-primary pl-4 text-sm">
+        <div className="mb-4 rounded-lg border-l-4 border-primary bg-primary-light p-4 text-sm">
           <p className="font-semibold text-text-dark">Your feedback</p>
-          <p className="whitespace-pre-wrap break-words text-text-muted">{Feedback}</p>
+          <p className="whitespace-pre-wrap break-words text-text-dark">{Feedback}</p>
         </div>
       )}
       <Button

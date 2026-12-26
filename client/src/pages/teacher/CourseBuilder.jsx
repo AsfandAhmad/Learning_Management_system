@@ -7,6 +7,7 @@ import CurriculumTab from '../../components/teacher/CurriculumTab';
 import PublishButton from '../../components/teacher/PublishButton';
 import SettingsTab from '../../components/teacher/SettingsTab';
 import StudentsTab from '../../components/teacher/StudentsTab';
+import useTour from '../../components/tour/useTour';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
@@ -26,6 +27,29 @@ export default function CourseBuilder() {
     error,
     reload,
   } = useAsync(async () => (await coursesAPI.getCourseById(courseId)).data, [courseId]);
+
+  useTour('teacher-course-builder', [
+    {
+      target: '[role="tablist"]',
+      title: 'Four parts of a course',
+      text: 'Lessons are under Curriculum. Quizzes and assignments, students and settings have their own tabs.',
+    },
+    {
+      target: '[data-tour="course-add"]',
+      title: 'Add content',
+      text: 'Make a section first, then add lessons to it. You can hide a lesson with the eye button.',
+    },
+    {
+      target: '[data-tour="course-preview"]',
+      title: 'See it like a student',
+      text: 'Opens the public page of this course.',
+    },
+    {
+      target: '[data-tour="course-publish"]',
+      title: 'Publish',
+      text: 'Students can find and join the course once it is published. It needs at least one lesson.',
+    },
+  ]);
 
   if (loading || error || !course.IsInstructor) {
     return (
@@ -56,17 +80,23 @@ export default function CourseBuilder() {
     <>
       <PageHeader
         title={course.Title}
-        subtitle={[course.Category, course.Level].filter(Boolean).join(' / ')}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-3">
+            <CourseStatusBadge status={course.Status} />
+            {[course.Category, course.Level].filter(Boolean).join(' / ')}
+          </span>
+        }
         breadcrumbs={[COURSES_CRUMB, { label: course.Title }]}
         actions={
           <>
-            <span className="self-center">
-              <CourseStatusBadge status={course.Status} />
+            <span data-tour="course-preview">
+              <Button to={`/courses/${course.CourseID}`} variant="outline" icon="eye">
+                Preview
+              </Button>
             </span>
-            <Button to={`/courses/${course.CourseID}`} variant="outline" icon="eye">
-              Preview
-            </Button>
-            <PublishButton course={course} onChanged={reload} />
+            <span data-tour="course-publish">
+              <PublishButton course={course} onChanged={reload} />
+            </span>
           </>
         }
       />

@@ -13,7 +13,7 @@ const validate = (values) => collectErrors({ title: requiredText(values.title, '
 /** Edits `section`, or adds one to the course when it is null. */
 export default function SectionModal({ courseId, section, onSaved, onClose }) {
   const toast = useToast();
-  const { field, formError, saving, handleSubmit } = useForm({
+  const { field, formError, saving, isDirty, handleSubmit } = useForm({
     initial: { title: section?.Title ?? '', description: section?.Description ?? '' },
     validate,
     onSubmit: async (values) => {
@@ -27,7 +27,7 @@ export default function SectionModal({ courseId, section, onSaved, onClose }) {
   });
 
   return (
-    <Modal isOpen onClose={onClose} title={section ? 'Edit section' : 'Add a section'}>
+    <Modal isOpen onClose={onClose} isDirty={isDirty} title={section ? 'Edit section' : 'Add a section'}>
       <form onSubmit={handleSubmit} noValidate>
         <FormError message={formError} />
         <Input label="Title" required placeholder="Getting started" {...field('title')} />

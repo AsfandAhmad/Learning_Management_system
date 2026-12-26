@@ -10,7 +10,7 @@ import { collectErrors, requiredNumber } from '../../utils/validation';
 
 export default function GradeModal({ submission, maxMarks, onSaved, onClose }) {
   const toast = useToast();
-  const { field, formError, saving, handleSubmit } = useForm({
+  const { field, formError, saving, isDirty, handleSubmit } = useForm({
     initial: { marks: submission.MarksObtained ?? '', feedback: submission.Feedback ?? '' },
     validate: (values) =>
       collectErrors({ marks: requiredNumber(values.marks, 'Marks', { min: 0, max: maxMarks ?? Infinity }) }),
@@ -26,7 +26,7 @@ export default function GradeModal({ submission, maxMarks, onSaved, onClose }) {
   });
 
   return (
-    <Modal isOpen onClose={onClose} title={`Grade ${submission.FullName}`}>
+    <Modal isOpen onClose={onClose} isDirty={isDirty} title={`Grade ${submission.FullName}`}>
       <form onSubmit={handleSubmit} noValidate>
         <FormError message={formError} />
         <Input

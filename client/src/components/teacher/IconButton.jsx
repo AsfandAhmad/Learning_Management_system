@@ -6,8 +6,10 @@ export default function IconButton({ icon, label, danger = false, ...props }) {
       type="button"
       aria-label={label}
       title={label}
-      className={`rounded-lg p-2 text-text-muted transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-        danger ? 'hover:bg-danger-light hover:text-danger' : 'hover:bg-primary-light hover:text-primary'
+      className={`rounded-lg p-2.5 text-text-muted transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+        danger
+          ? 'enabled:hover:bg-danger-light enabled:hover:text-danger'
+          : 'enabled:hover:bg-primary-light enabled:hover:text-link'
       }`}
       {...props}
     >

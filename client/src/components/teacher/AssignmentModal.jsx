@@ -24,7 +24,7 @@ const validate = (values) =>
 /** Edits `assignment`, or adds one to the course when it is null. */
 export default function AssignmentModal({ course, assignment, onSaved, onClose }) {
   const toast = useToast();
-  const { values, field, setValue, formError, saving, handleSubmit } = useForm({
+  const { values, field, setValue, formError, saving, isDirty, handleSubmit } = useForm({
     initial: {
       title: assignment?.Title ?? '',
       description: assignment?.Description ?? '',
@@ -54,7 +54,7 @@ export default function AssignmentModal({ course, assignment, onSaved, onClose }
   });
 
   return (
-    <Modal isOpen onClose={onClose} title={assignment ? 'Edit assignment' : 'Add an assignment'} size="lg">
+    <Modal isOpen onClose={onClose} isDirty={isDirty} title={assignment ? 'Edit assignment' : 'Add an assignment'}>
       <form onSubmit={handleSubmit} noValidate>
         <FormError message={formError} />
         <Input label="Title" required placeholder="Build a landing page" {...field('title')} />

@@ -17,7 +17,7 @@ function AssessmentList({ title, addLabel, onAdd, emptyIcon, emptyText, children
   return (
     <section>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold text-text-dark">{title}</h2>
+        <h2 className="text-xl font-semibold text-text-dark">{title}</h2>
         <Button variant="outline" size="sm" icon="plus" onClick={onAdd}>
           {addLabel}
         </Button>

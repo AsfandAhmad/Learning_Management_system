@@ -7,6 +7,8 @@ import FormError from '../ui/FormError';
 import { LESSON_KINDS, lessonKind, uploadedVideoUrl } from './lessonContent';
 import useForm from '../../hooks/useForm';
 import { collectErrors, numberOrNull, requiredText, wholeNumber } from '../../utils/validation';
+import { isYouTubeAddress, parseYouTubeId } from '../../utils/youtube';
+import YouTubePreview from '../content/YouTubePreview';
 
 const KIND_OPTIONS = Object.entries(LESSON_KINDS).map(([value, { label }]) => ({ value, label }));
 
@@ -30,16 +32,18 @@ const toValues = (lesson) => ({
   content: lesson?.Content ?? '',
 });
 
-function linkError(link) {
-  if (!link) return '';
+// A link that was saved earlier is left alone, so that the rest of an old lesson can still be edited.
+function linkError(link, savedLink) {
+  if (!link || link === savedLink) return '';
   if (link.length > 255) return 'The link must be at most 255 characters';
+  if (isYouTubeAddress(link) && !parseYouTubeId(link)) return 'Enter a valid YouTube link';
   return /^(https?:\/\/|\/uploads\/)/i.test(link) ? '' : 'The link must start with http:// or https://';
 }
 
 const validate = (values, lesson) =>
   collectErrors({
     title: requiredText(values.title, 'Title', 150),
-    link: linkFieldFor(values.kind, lesson) && linkError(values.link.trim()),
+    link: linkFieldFor(values.kind, lesson) && linkError(values.link.trim(), toValues(lesson).link),
     duration: values.kind === 'Video' && wholeNumber(values.duration),
   });
 
@@ -75,6 +79,7 @@ export default function LessonForm({ sectionId, lesson, onSaved, onCancel }) {
     },
   });
   const linkField = linkFieldFor(values.kind, lesson);
+  const youTubeId = linkField && values.kind === 'Video' && parseYouTubeId(values.link);
 
   return (
     <form onSubmit={handleSubmit} noValidate>
@@ -87,6 +92,11 @@ export default function LessonForm({ sectionId, lesson, onSaved, onCancel }) {
         )}
       </div>
       {linkField && <Input inputMode="url" placeholder="https://" {...linkField} {...field('link')} />}
+      {youTubeId && (
+        <div className="mb-4 max-w-md">
+          <YouTubePreview videoId={youTubeId} />
+        </div>
+      )}
       <Textarea label="Lesson text" rows={6} hint="Shown to students with the lesson" {...field('content')} />
       <FormActions
         submitLabel={lesson ? 'Save lesson' : 'Create lesson'}

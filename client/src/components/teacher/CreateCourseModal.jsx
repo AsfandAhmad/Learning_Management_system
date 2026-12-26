@@ -16,7 +16,7 @@ export default function CreateCourseModal({ onClose }) {
   };
 
   return (
-    <Modal isOpen onClose={onClose} title="Create a course" size="lg">
+    <Modal isOpen onClose={onClose} title="Create a course">
       <CourseForm submitLabel="Create course" onSave={create} onCancel={onClose} />
     </Modal>
   );

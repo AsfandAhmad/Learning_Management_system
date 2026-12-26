@@ -3,6 +3,7 @@ import { getErrorMessage } from '../../api/http';
 import { coursesAPI, lessonsAPI } from '../../api/services';
 import { useToast } from '../../context/ToastContext';
 import Button from '../ui/Button';
+import Card from '../ui/Card';
 import EmptyState from '../ui/EmptyState';
 import ActionDialog from './ActionDialog';
 import { countOf } from '../../utils/format';
@@ -23,19 +24,33 @@ function saveOrder(items, from, to, savePosition) {
 export default function CurriculumTab({ course, reload }) {
   const toast = useToast();
   const [dialog, setDialog] = useState(null);
-  const [moving, setMoving] = useState(false);
+  const [busy, setBusy] = useState(false);
   const { CourseID: courseId, sections } = course;
   const closeDialog = () => setDialog(null);
+  const lessons = sections.flatMap((section) => section.lessons);
+  const hiddenCount = lessons.filter(({ HiddenBy }) => HiddenBy).length;
 
   const move = async (items, from, to, savePosition) => {
-    setMoving(true);
+    setBusy(true);
     try {
       await saveOrder(items, from, to, savePosition);
     } catch (error) {
       toast.error(getErrorMessage(error, 'Could not change the order'));
     }
     await reload();
-    setMoving(false);
+    setBusy(false);
+  };
+
+  const toggleLesson = async ({ LessonID, HiddenBy }) => {
+    setBusy(true);
+    try {
+      const { data } = await lessonsAPI.setVisibility(courseId, LessonID, !HiddenBy);
+      toast.success(data.message);
+    } catch (error) {
+      toast.error(getErrorMessage(error, 'Could not change who sees this lesson'));
+    }
+    await reload();
+    setBusy(false);
   };
 
   const moveSection = (from, to) =>
@@ -100,19 +115,28 @@ export default function CurriculumTab({ course, reload }) {
         />
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-text-muted">
-              {countOf(sections.length, 'section')}, {countOf(course.LessonCount, 'lesson')}
-            </p>
-            {addSectionButton}
-          </div>
+          <Card className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg font-semibold text-text-dark">Course content</h2>
+              <p className="text-sm text-text-muted">
+                {countOf(sections.length, 'section')}, {countOf(lessons.length, 'lesson')}
+                {hiddenCount > 0 && `, ${hiddenCount} hidden from students`}
+              </p>
+            </div>
+            <div data-tour="course-add" className="flex flex-wrap gap-3">
+              <Button to={`/teacher/lessons/new?course=${courseId}`} variant="outline" icon="video">
+                Add a video or file
+              </Button>
+              {addSectionButton}
+            </div>
+          </Card>
           {sections.map((section, index) => (
             <SectionCard
               key={section.SectionID}
               section={section}
               index={index}
               count={sections.length}
-              moving={moving}
+              busy={busy}
               onMove={moveSection}
               onEdit={() => setDialog({ type: 'section', section })}
               onDelete={() => deleteSection(section)}
@@ -121,6 +145,7 @@ export default function CurriculumTab({ course, reload }) {
               onEditLesson={({ LessonID }) =>
                 setDialog({ type: 'lesson', sectionId: section.SectionID, lessonId: LessonID })
               }
+              onToggleLesson={toggleLesson}
               onDeleteLesson={(item) => deleteLesson(section, item)}
             />
           ))}

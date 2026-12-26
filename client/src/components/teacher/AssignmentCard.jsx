@@ -3,6 +3,7 @@ import Button from '../ui/Button';
 import Card from '../ui/Card';
 import { countOf, formatDate } from '../../utils/format';
 import IconButton from './IconButton';
+import IconTile from './IconTile';
 
 export default function AssignmentCard({ assignment, onEdit, onDelete }) {
   const { Title, DueDate, MaxMarks, SubmissionCount, GradedCount } = assignment;
@@ -16,7 +17,8 @@ export default function AssignmentCard({ assignment, onEdit, onDelete }) {
   return (
     <Card>
       <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
+        <IconTile name="clipboard" />
+        <div className="min-w-0 flex-1">
           <h3 className="break-words font-semibold text-text-dark">{Title}</h3>
           <p className="text-sm text-text-muted">{details.join(', ')}</p>
         </div>
@@ -25,10 +27,10 @@ export default function AssignmentCard({ assignment, onEdit, onDelete }) {
           <IconButton icon="trash" danger label={`Delete ${Title}`} onClick={onDelete} />
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap items-center gap-3">
+      <div className="mt-4 flex flex-wrap items-center gap-3">
         <Button
           to={`/teacher/courses/${assignment.CourseID}/assignments/${assignment.AssignmentID}/submissions`}
-          variant="ghost"
+          variant="outline"
           size="sm"
           icon="clipboard"
           aria-label={`View submissions for ${Title}`}

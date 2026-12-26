@@ -12,6 +12,7 @@ import Spinner from '../ui/Spinner';
 import StatCard from '../ui/StatCard';
 import ActionDialog from './ActionDialog';
 import { formatDate } from '../../utils/format';
+import Initials from './Initials';
 
 function StudentRow({ enrollment, totalLessons, onIssue }) {
   const { FullName, Email, Status, CertificateIssued } = enrollment;
@@ -19,10 +20,13 @@ function StudentRow({ enrollment, totalLessons, onIssue }) {
 
   return (
     <li className="grid items-center gap-x-6 gap-y-3 py-4 md:grid-cols-[2fr_2fr_1fr]">
-      <div className="min-w-0">
-        <p className="break-words font-medium text-text-dark">{FullName}</p>
-        <p className="break-words text-sm text-text-muted">{Email}</p>
-        <p className="text-sm text-text-muted">Enrolled {formatDate(enrollment.EnrollDate)}</p>
+      <div className="flex min-w-0 items-start gap-3">
+        <Initials name={FullName} />
+        <div className="min-w-0">
+          <p className="break-words font-medium text-text-dark">{FullName}</p>
+          <p className="break-words text-sm text-text-muted">{Email}</p>
+          <p className="text-sm text-text-muted">Enrolled {formatDate(enrollment.EnrollDate)}</p>
+        </div>
       </div>
       <ProgressBar
         value={enrollment.ProgressPercentage}
@@ -82,7 +86,7 @@ export default function StudentsTab({ course }) {
         <StatCard icon="check-circle" label="Completed" value={courseStats.CompletedStudents} />
       </div>
       <Card>
-        <h2 className="text-lg font-semibold text-text-dark">Enrolled students</h2>
+        <h2 className="mb-2 text-lg font-semibold text-text-dark">Enrolled students</h2>
         <ul className="divide-y divide-border">
           {enrollments.map((enrollment) => (
             <StudentRow

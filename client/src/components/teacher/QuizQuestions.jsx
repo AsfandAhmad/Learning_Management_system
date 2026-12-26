@@ -15,7 +15,7 @@ const LETTERS = ['A', 'B', 'C', 'D'];
 
 function Question({ question, number, onEdit, onDelete }) {
   return (
-    <li className="rounded-lg border border-border p-4">
+    <li className="rounded-lg border border-border bg-surface-input p-4">
       <div className="flex items-start justify-between gap-3">
         <p className="min-w-0 whitespace-pre-line break-words font-medium text-text-dark">
           {number}. {question.QuestionText}

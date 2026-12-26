@@ -22,7 +22,7 @@ export default function LessonModal({ section, lesson, onCreated, onChanged, onC
   };
 
   return (
-    <Modal isOpen onClose={onClose} title={lesson ? 'Edit lesson' : `Add a lesson to ${section.Title}`} size="lg">
+    <Modal isOpen onClose={onClose} title={lesson ? 'Edit lesson' : `Add a lesson to ${section.Title}`}>
       <LessonForm
         key={lesson?.LessonID ?? 'new'}
         sectionId={section.SectionID}
