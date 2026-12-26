@@ -8,7 +8,18 @@
       name="description"
       content="NexLern is a learning management system: take courses with quizzes and assignments, or publish your own as an approved instructor."
     />
-    <meta name="theme-color" content="#6b00b3" />
+    <meta name="theme-color" content="#0e0820" />
+    <script>
+      // Runs before the first paint so that the light theme does not flash dark. See src/hooks/useTheme.js.
+      try {
+        if (localStorage.getItem('theme') === 'light') {
+          document.documentElement.dataset.theme = 'light';
+          document.querySelector('meta[name="theme-color"]').content = '#f3eeff';
+        }
+      } catch {
+        // Storage can be blocked; the dark theme is the default.
+      }
+    </script>
 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.svg" />

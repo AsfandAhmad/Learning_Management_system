@@ -4,8 +4,8 @@
   "description": "The modern learning platform designed for ambitious learners and passionate instructors.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#6b00b3",
+  "background_color": "#0e0820",
+  "theme_color": "#0e0820",
   "orientation": "portrait-primary",
   "icons": [
     {

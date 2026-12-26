@@ -5,7 +5,7 @@ export default function ErrorState({ message = 'Something went wrong. Please try
   return (
     <div
       role="alert"
-      className="flex flex-col items-center rounded-xl border border-border bg-surface-card px-6 py-12 text-center"
+      className="flex flex-col items-center glass rounded-xl px-6 py-12 text-center"
     >
       <span className="mb-4 rounded-full bg-danger-light p-3 text-danger">
         <Icon name="alert" className="h-7 w-7" />

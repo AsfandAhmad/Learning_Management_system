@@ -30,7 +30,7 @@ export default function PageHeader({ title, subtitle, actions, breadcrumbs = [] 
       )}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="break-words text-2xl font-bold text-text-dark sm:text-3xl">{title}</h1>
+          <h1 className="break-words text-glow text-2xl font-bold text-text-dark sm:text-3xl">{title}</h1>
           {subtitle && <p className="mt-1 text-text-muted">{subtitle}</p>}
         </div>
         {actions && <div className="flex flex-wrap gap-3">{actions}</div>}

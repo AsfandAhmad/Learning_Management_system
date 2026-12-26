@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { dashboardPath } from '../../context/authPaths';
 import Icon from '../ui/Icon';
+import HeaderTools from './HeaderTools';
+import HelpChat from './HelpChat';
 import Logo from './Logo';
 import MobileDrawer from './MobileDrawer';
+import NavLinks from './NavLinks';
 import PageOutlet from './PageOutlet';
-import SidebarNav from './SidebarNav';
 import SkipLink from './SkipLink';
 import UserMenu from './UserMenu';
 import { NAVIGATION } from './navigation';
@@ -14,37 +16,43 @@ export default function DashboardLayout() {
   const { user } = useAuth();
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const closeDrawer = () => setIsDrawerOpen(false);
-
-  const sidebar = (
-    <>
-      <div className="flex h-16 shrink-0 items-center px-6" onClick={closeDrawer}>
-        <Logo to={dashboardPath(user.role)} />
-      </div>
-      <SidebarNav items={NAVIGATION[user.role]} onNavigate={closeDrawer} />
-    </>
-  );
+  const items = NAVIGATION[user.role];
+  const home = dashboardPath(user.role);
 
   return (
-    <div className="min-h-screen lg:pl-64">
+    <div className="min-h-screen">
       <SkipLink />
-      <aside className="fixed inset-y-0 left-0 hidden w-64 flex-col bg-primary lg:flex">{sidebar}</aside>
-      {isDrawerOpen && <MobileDrawer onClose={closeDrawer}>{sidebar}</MobileDrawer>}
-
-      <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-surface-card px-4 sm:px-6 lg:justify-end">
-        <button
-          type="button"
-          onClick={() => setIsDrawerOpen(true)}
-          aria-label="Open menu"
-          className="rounded p-1 text-text-dark lg:hidden"
-        >
-          <Icon name="menu" className="h-6 w-6" />
-        </button>
-        <UserMenu />
+      <header className="glass sticky top-0 z-30 border-x-0 border-t-0">
+        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6">
+          <button
+            type="button"
+            onClick={() => setIsDrawerOpen(true)}
+            aria-label="Open menu"
+            data-tour="main-nav"
+            className="rounded-lg p-1.5 text-text-dark hover:bg-primary-light lg:hidden"
+          >
+            <Icon name="menu" className="h-6 w-6" />
+          </button>
+          <Logo to={home} />
+          <div className="ml-3 hidden lg:block">
+            <NavLinks items={items} />
+          </div>
+          <div className="ml-auto flex items-center gap-1">
+            <HeaderTools />
+            <UserMenu />
+          </div>
+        </div>
       </header>
+      {isDrawerOpen && (
+        <MobileDrawer onClose={closeDrawer} header={<Logo to={home} onClick={closeDrawer} />}>
+          <NavLinks items={items} vertical onNavigate={closeDrawer} />
+        </MobileDrawer>
+      )}
 
-      <main id="main" tabIndex={-1} className="mx-auto max-w-7xl px-4 py-6 focus:outline-none sm:px-6 lg:py-8">
+      <main id="main" tabIndex={-1} className="mx-auto max-w-7xl px-4 pb-24 pt-6 focus:outline-none sm:px-6 lg:pt-8">
         <PageOutlet />
       </main>
+      <HelpChat />
     </div>
   );
 }

@@ -3,10 +3,10 @@ import Icon from './Icon';
 import Spinner from './Spinner';
 
 const VARIANTS = {
-  primary: 'border-primary bg-primary text-white hover:border-primary-dark hover:bg-primary-dark',
+  primary: 'border-primary bg-primary text-white hover:bg-primary-dark hover:shadow-[0_0_18px_var(--glow)]',
   outline: 'border-primary bg-transparent text-primary hover:bg-primary-light',
-  secondary: 'border-gray-200 bg-gray-200 text-text-dark hover:border-gray-300 hover:bg-gray-300',
-  danger: 'border-danger bg-danger text-white hover:border-danger-dark hover:bg-danger-dark',
+  secondary: 'border-border-strong bg-surface-raised text-text-dark hover:border-primary',
+  danger: 'border-danger bg-danger text-white hover:bg-danger-dark',
   ghost: 'border-transparent bg-transparent text-primary hover:bg-primary-light',
 };
 
@@ -31,7 +31,7 @@ export default function Button({
   ...props
 }) {
   const classes = [
-    'inline-flex items-center justify-center gap-2 rounded-lg border-2 font-semibold transition-colors',
+    'inline-flex items-center justify-center gap-2 rounded-lg border-2 font-semibold transition',
     'disabled:cursor-not-allowed disabled:opacity-50',
     VARIANTS[variant],
     SIZES[size],

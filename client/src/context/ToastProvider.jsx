@@ -21,7 +21,7 @@ function Toast({ type, message, onDismiss }) {
   return (
     <div
       role={type === 'error' ? 'alert' : 'status'}
-      className={`pointer-events-auto flex w-full items-start gap-3 rounded-lg border-l-4 bg-surface-card p-4 shadow-lg ${className}`}
+      className={`pointer-events-auto flex w-full items-start gap-3 rounded-lg border border-l-4 bg-surface-card p-4 shadow-lg ${className}`}
     >
       <Icon name={icon} className="mt-0.5 h-5 w-5 shrink-0" />
       <p className="min-w-0 flex-1 break-words text-sm font-medium text-text-dark">{message}</p>

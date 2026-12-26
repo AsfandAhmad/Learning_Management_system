@@ -51,12 +51,12 @@ export default function UserMenu() {
         >
           {name.charAt(0)}
         </span>
-        <span className="hidden max-w-48 truncate text-sm font-medium text-text-dark sm:block">{name}</span>
+        <span className="hidden max-w-40 truncate text-sm font-medium text-text-dark xl:block">{name}</span>
         <Icon name="chevron-down" className="h-4 w-4 text-text-muted" />
       </button>
 
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-60 overflow-hidden rounded-lg border border-border bg-surface-card shadow-lg">
+        <div className="absolute right-0 mt-2 w-60 overflow-hidden neon-border rounded-lg bg-surface-card">
           <div className="border-b border-border px-4 py-3">
             <p className="truncate text-sm font-semibold text-text-dark">{name}</p>
             <p className="truncate text-xs text-text-muted">{user.email}</p>

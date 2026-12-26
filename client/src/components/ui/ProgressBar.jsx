@@ -15,7 +15,12 @@ export default function ProgressBar({ value, label }) {
         aria-valuemax={100}
         className="h-2 overflow-hidden rounded-full bg-primary-light"
       >
-        <div className="h-full rounded-full bg-primary transition-[width]" style={{ width: `${percent}%` }} />
+        <div
+          className="progress-fill h-full overflow-hidden rounded-full transition-[width] duration-500"
+          style={{ width: `${percent}%` }}
+        >
+          <div className="progress-sheen h-full" />
+        </div>
       </div>
     </div>
   );

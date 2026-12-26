@@ -1,7 +1,7 @@
 import { useId } from 'react';
 
 const CONTROL =
-  'w-full rounded-lg border bg-white px-4 py-2.5 text-text-dark placeholder-text-light transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:cursor-not-allowed disabled:bg-gray-100 disabled:text-text-muted';
+  'w-full rounded-lg border bg-surface-input px-4 py-2.5 text-text-dark placeholder-text-light transition-colors focus:border-primary focus:ring-2 focus:ring-neon/40 disabled:cursor-not-allowed disabled:bg-surface-raised disabled:text-text-muted';
 
 /** Label, hint and error around a form control. `children` receives the props to put on it. */
 export default function Field({ id, label, required, error, hint, className = 'mb-4', children }) {

@@ -9,8 +9,8 @@ export default function Card({ children, className = '', hover = false, onClick 
   };
   const interactiveProps = onClick ? { role: 'button', tabIndex: 0, onClick, onKeyDown: handleKeyDown } : {};
   const classes = [
-    'rounded-xl border border-border bg-surface-card p-4 shadow-sm sm:p-6',
-    hover ? 'transition-shadow hover:border-primary hover:shadow-md' : '',
+    'glass rounded-xl p-4 sm:p-6',
+    hover ? 'hover-lift' : '',
     onClick ? 'cursor-pointer' : '',
     className,
   ].join(' ');

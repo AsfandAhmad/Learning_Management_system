@@ -63,6 +63,11 @@ export const lessonsAPI = {
     uploadFile(`/sections/${sectionId}/lessons/${lessonId}/documents/upload`, 'document', file, onProgress),
   deleteDocument: (sectionId, lessonId, docId) =>
     http.delete(`/sections/${sectionId}/lessons/${lessonId}/documents/${encodeURIComponent(docId)}`),
+  /** Changes the name shown to students; the file keeps its extension. */
+  renameDocument: (sectionId, lessonId, docId, fileName) =>
+    http.patch(`/sections/${sectionId}/lessons/${lessonId}/documents/${encodeURIComponent(docId)}`, { fileName }),
+  setVisibility: (courseId, lessonId, hidden) =>
+    http.patch(`/courses/${courseId}/lessons/${lessonId}/visibility`, { hidden }),
 
   /** `data`: any of { Completed, LastPosition, TimeSpent } */
   updateProgress: (courseId, lessonId, data) =>
@@ -132,6 +137,8 @@ export const enrollmentsAPI = {
 export const progressAPI = {
   getCourseProgress: (courseId) => http.get(`/progress/course/${courseId}`),
   getStudentAnalytics: () => http.get('/progress/student/analytics'),
+  /** `days`: 30 or 90 */
+  getStudentCharts: (days) => http.get('/progress/student/charts', { params: { days } }),
   getInstructorAnalytics: () => http.get('/progress/instructor/analytics'),
   getCourseEnrollmentProgress: (courseId) => http.get(`/progress/course/${courseId}/enrollments`),
 };
@@ -170,6 +177,8 @@ export const teacherAPI = {
   getCourses: () => http.get('/teacher/courses'),
   getStats: () => http.get('/teacher/stats'),
   getEnrollments: () => http.get('/teacher/enrollments'),
+  /** `params`: { search, source, page, limit } */
+  getMedia: (params) => http.get('/teacher/media', { params }),
 };
 
 export const adminAPI = {
@@ -185,4 +194,6 @@ export const adminAPI = {
   /** `status`: 'Active' | 'Blocked' */
   setStudentStatus: (studentId, status) => http.patch(`/admin/students/${studentId}/status`, { status }),
   getAllCourses: () => http.get('/admin/courses'),
+  /** `params`: { search, source, page, limit } */
+  getContent: (params) => http.get('/admin/content', { params }),
 };

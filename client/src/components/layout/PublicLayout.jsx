@@ -1,5 +1,6 @@
 import Footer from '../Footer';
 import Header from '../Header';
+import HelpChat from './HelpChat';
 import PageOutlet from './PageOutlet';
 import SkipLink from './SkipLink';
 
@@ -12,6 +13,7 @@ export default function PublicLayout() {
         <PageOutlet />
       </main>
       <Footer />
+      <HelpChat />
     </div>
   );
 }

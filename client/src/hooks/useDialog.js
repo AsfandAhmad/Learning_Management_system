@@ -40,7 +40,6 @@ export default function useDialog(onClose) {
 
   useEffect(() => {
     const dialog = ref.current;
-    const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     if (!dialog.contains(document.activeElement)) dialog.focus();
     openDialogs.push(dialog);
@@ -61,7 +60,7 @@ export default function useDialog(onClose) {
     return () => {
       document.removeEventListener('keydown', onKeyDown);
       openDialogs.splice(openDialogs.indexOf(dialog), 1);
-      document.body.style.overflow = previousOverflow;
+      if (openDialogs.length === 0) document.body.style.overflow = '';
       opener?.focus?.();
     };
   }, [opener]);

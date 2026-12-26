@@ -2,16 +2,95 @@
 @import "tailwindcss";
 @config "../tailwind.config.js";
 
+/* Light theme. Print always uses it, so certificates come out as dark text on white paper. */
+:root {
+  color-scheme: light;
+  --surface-page: #f3eeff;
+  --surface-page-end: #e7ddff;
+  --surface-card: #fdfcff;
+  --surface-raised: #e9e0fb;
+  --surface-input: #ffffff;
+  --text: #1e1038;
+  --text-muted: #51457a;
+  --text-placeholder: #6a5f8c;
+  --link: #6d28d9;
+  --primary: #7c3aed;
+  --primary-dark: #5b21b6;
+  --primary-light: #ede5ff;
+  --neon: #8b5cf6;
+  --accent: #0e7490;
+  --border: #d9cdf2;
+  --border-strong: #8474ae;
+  --success: #166534;
+  --success-light: #dcfce7;
+  --warning: #854d0e;
+  --warning-light: #fef3c7;
+  --danger: #c81e1e;
+  --danger-dark: #991b1b;
+  --danger-text: #b91c1c;
+  --danger-light: #fee2e2;
+  --info: #1e40af;
+  --info-light: #dbeafe;
+  --chart-1: #7c3aed;
+  --chart-2: #0891b2;
+  --chart-3: #b45309;
+  --glow: rgb(124 58 237 / 0.22);
+  --glow-soft: rgb(124 58 237 / 0.12);
+}
+
+/* Dark theme, the default. index.html sets data-theme before the first paint. */
+@media screen {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
+    --surface-page: #0e0820;
+    --surface-page-end: #1c0f3d;
+    --surface-card: #24164a;
+    --surface-raised: #35246b;
+    --surface-input: #170d33;
+    --text: #f5f3ff;
+    --text-muted: #c9c2e8;
+    --text-placeholder: #a59bcb;
+    --link: #c084fc;
+    --primary: #7c3aed;
+    --primary-dark: #6d28d9;
+    --primary-light: #34216a;
+    --neon: #a855f7;
+    --accent: #22d3ee;
+    --border: #43307e;
+    --border-strong: #8a76c4;
+    --success: #4ade80;
+    --success-light: #12362b;
+    --warning: #fbbf24;
+    --warning-light: #3f2e0c;
+    --danger: #dc2626;
+    --danger-dark: #b91c1c;
+    --danger-text: #fca5a5;
+    --danger-light: #4a1b1b;
+    --info: #93c5fd;
+    --info-light: #1b2d5c;
+    --chart-1: #9f5bf0;
+    --chart-2: #0e9ab3;
+    --chart-3: #c98500;
+    --glow: rgb(124 58 237 / 0.5);
+    --glow-soft: rgb(124 58 237 / 0.28);
+  }
+}
+
 @layer base {
   *,
   ::before,
   ::after {
-    border-color: theme('colors.border.DEFAULT');
+    border-color: var(--border);
+  }
+
+  html {
+    /* Keeps focused and scrolled-to elements clear of the sticky header. */
+    scroll-padding-top: 5rem;
   }
 
   body {
-    background-color: theme('colors.surface.page');
-    color: theme('colors.text.dark');
+    background-color: var(--surface-page);
+    color: var(--text);
     font-family: theme('fontFamily.sans');
   }
 
@@ -21,14 +100,155 @@
   }
 
   :focus-visible {
-    outline: 2px solid theme('colors.primary.DEFAULT');
+    outline: 2px solid var(--link);
     outline-offset: 2px;
   }
 
   ::selection {
-    background: theme('colors.primary.DEFAULT');
+    background: var(--primary);
     color: white;
   }
+}
+
+@layer components {
+  .glass {
+    border: 1px solid color-mix(in srgb, var(--neon) 45%, var(--border));
+    background-color: color-mix(in srgb, var(--surface-card) 92%, transparent);
+    box-shadow: 0 4px 24px -12px var(--glow);
+  }
+
+  .neon-border {
+    border: 1px solid var(--neon);
+    box-shadow: 0 0 14px -2px var(--glow);
+  }
+
+  .hover-lift {
+    transition:
+      transform 200ms ease,
+      border-color 200ms ease,
+      box-shadow 200ms ease;
+  }
+
+  .text-glow {
+    text-shadow: 0 0 22px var(--glow);
+  }
+
+  /* Set by the Reveal component, which only hides what is still below the screen. */
+  .reveal {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+
+  .reveal-shown {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity 500ms ease-out,
+      transform 500ms ease-out;
+  }
+
+  .page-enter {
+    /* No forwards fill: a lingering transform would trap fixed and sticky children. */
+    animation: page-enter 300ms ease-out backwards;
+  }
+
+  .route-bar {
+    background: linear-gradient(90deg, var(--primary), var(--neon), var(--accent));
+    box-shadow: 0 0 10px var(--neon);
+    transform-origin: left;
+  }
+
+  .progress-fill {
+    background: linear-gradient(90deg, var(--primary), var(--neon));
+    box-shadow: 0 0 10px var(--glow);
+    transform-origin: left;
+    animation: progress-grow 900ms ease-out backwards;
+  }
+
+  .progress-sheen {
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.45), transparent);
+    animation: progress-sheen 2.8s ease-in-out infinite;
+  }
+}
+
+/* Blur is costly on phones, and the surface is nearly opaque without it. */
+@media (min-width: 768px) {
+  .glass {
+    backdrop-filter: blur(12px);
+  }
+}
+
+@media (hover: hover) {
+  .hover-lift:hover {
+    transform: translateY(-4px);
+    border-color: var(--neon);
+    box-shadow: 0 12px 32px -10px var(--glow);
+  }
+}
+
+@media print {
+  body {
+    background: none;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes route-bar-finish {
+  0% {
+    transform: scaleX(0);
+    opacity: 1;
+  }
+  70% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+
+@keyframes route-bar-loading {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes progress-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes progress-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  60%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* App sets the attribute while the browser tab is in the background. */
+[data-tab-hidden] *,
+[data-tab-hidden] ::before,
+[data-tab-hidden] ::after {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -39,5 +259,14 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .progress-sheen,
+  .route-bar {
+    display: none;
+  }
+
+  .hover-lift:hover {
+    transform: none;
   }
 }

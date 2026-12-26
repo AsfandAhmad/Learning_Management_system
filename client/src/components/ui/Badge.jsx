@@ -1,5 +1,5 @@
 const VARIANTS = {
-  default: 'bg-gray-100 text-gray-800',
+  default: 'bg-surface-raised text-text-dark',
   primary: 'bg-primary-light text-primary',
   success: 'bg-success-light text-success',
   warning: 'bg-warning-light text-warning',
