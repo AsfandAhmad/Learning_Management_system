@@ -1,0 +1,42 @@
+.space {
+  background: radial-gradient(ellipse at 50% 50%, #2a1259, #130a2b 55%, #0a0518);
+}
+
+.star { fill: var(--art-pale); opacity: 0.8; }
+.star-twinkle { animation: star-twinkle 4s ease-in-out infinite alternate; }
+
+@keyframes star-twinkle {
+  to { opacity: 0.2; }
+}
+
+.neon-tube,
+.neon-tube-halo,
+.neon-tube-core,
+.glitch-copy { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.neon-tube-halo { stroke: var(--art-neon); stroke-width: 34; opacity: 0.18; }
+.neon-tube { stroke: var(--art-neon); stroke-width: 15; }
+.neon-tube-core { stroke: var(--art-pale); stroke-width: 5; }
+
+.glitch-copy { stroke-width: 15; animation: glitch 4.5s steps(1) infinite; }
+.glitch-cyan { --shift: -9px; stroke: var(--art-cyan); }
+.glitch-violet { --shift: 9px; stroke: var(--art-glow); }
+
+/* Short bursts, well under three flashes a second. */
+@keyframes glitch {
+  0%, 100% { transform: translate(calc(var(--shift) * 0.5), 0); }
+  62% { transform: translate(calc(var(--shift) * 1.8), 4px); }
+  70% { transform: translate(calc(var(--shift) * -1.2), -5px); }
+  78% { transform: translate(calc(var(--shift) * 0.5), 0); }
+}
+
+.portal-core { fill: var(--art-ink); }
+.portal-arms { fill: var(--art-neon); opacity: 0.55; animation: art-spin 9s linear infinite; }
+.portal-arms-slow { fill: var(--art-glow); opacity: 0.75; animation-duration: 16s; }
+
+.debris { animation: debris-drift 14s ease-in-out infinite alternate; }
+.debris-rock { fill: #35187a; stroke: var(--art-neon); stroke-width: 1.5; }
+.debris-edge { fill: none; stroke: var(--art-neon-soft); stroke-width: 1; opacity: 0.6; }
+
+@keyframes debris-drift {
+  to { transform: translate(8px, -16px) rotate(70deg); }
+}

@@ -1,0 +1,149 @@
+/* Artwork keeps one neon palette in both themes; only pieces without text use it. */
+:root {
+  --art-neon: #a855f7;
+  --art-neon-soft: #c084fc;
+  --art-glow: #7c3aed;
+  --art-mid: #4f22ad;
+  --art-deep: #2a1259;
+  --art-ink: #130a2b;
+  --art-pale: #e4d9ff;
+  --art-cyan: #22d3ee;
+}
+
+@keyframes art-float {
+  50% { transform: translateY(-10px); }
+}
+
+@keyframes art-spin {
+  to { transform: rotate(360deg); }
+}
+
+.art[data-motion='off'],
+.art[data-motion='off'] * {
+  animation: none !important;
+}
+
+.art[data-motion='paused'],
+.art[data-motion='paused'] * {
+  animation-play-state: paused !important;
+}
+
+.dragon {
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.dragon-stop-light { stop-color: var(--art-glow); }
+.dragon-stop-dark { stop-color: var(--art-deep); }
+.dragon-stop-edge { stop-color: var(--art-neon); }
+
+/* Parts on the far side are flat and dark. */
+.dragon-far {
+  --dragon-skin: var(--art-deep);
+  --dragon-hide: var(--art-deep);
+  --dragon-membrane: #241046;
+  --art-mid: #35187a;
+  --art-neon: #6d34b8;
+  --art-neon-soft: #7a4fc0;
+  --art-pale: #9b8fc4;
+}
+
+.dragon-halo { fill: none; stroke: var(--art-neon); stroke-width: 10; opacity: 0.14; }
+.dragon-skin { fill: var(--dragon-skin); stroke: var(--art-neon-soft); stroke-width: 2.5; }
+.dragon-hide { fill: var(--dragon-hide); stroke: var(--art-neon-soft); stroke-width: 2.5; }
+.dragon-arm { fill: var(--art-mid); stroke: var(--art-neon-soft); stroke-width: 2.5; }
+.dragon-membrane { fill: var(--dragon-membrane); stroke: var(--art-neon); stroke-width: 2.5; }
+.dragon-belly { fill: var(--art-neon-soft); opacity: 0.55; }
+.dragon-horn { fill: var(--art-pale); stroke: var(--art-glow); stroke-width: 2; }
+.dragon-mouth { fill: var(--art-ink); }
+.dragon-tooth { fill: var(--art-pale); stroke: var(--art-ink); stroke-width: 1; }
+.dragon-line { fill: none; stroke: var(--art-ink); stroke-width: 1.75; opacity: 0.7; }
+.dragon-line.dragon-glow { stroke: var(--art-cyan); opacity: 1; }
+.dragon-rib { fill: none; stroke: var(--art-neon-soft); stroke-width: 3; }
+.dragon-rib-thin { stroke-width: 1.5; }
+.dragon-eye { fill: var(--art-cyan); stroke: var(--art-ink); stroke-width: 2; }
+.dragon-pupil { fill: var(--art-ink); }
+.dragon-rock { fill: var(--art-deep); stroke: var(--art-glow); stroke-width: 2.5; }
+.dragon-rock-edge { fill: none; stroke: var(--art-neon); stroke-width: 1.5; opacity: 0.6; }
+
+/* The head nods from the neck, which is the origin of its own coordinates. */
+.dragon-head { transform-origin: 0 0; }
+.dragon-rest .dragon-head,
+.dragon-peek .dragon-head { animation: dragon-nod 5s ease-in-out infinite alternate; }
+
+@keyframes dragon-nod {
+  from { transform: rotate(-3deg); }
+  to { transform: rotate(4deg); }
+}
+
+/* Wings turn around the shoulder, which is the origin of their own coordinates. */
+.dragon-wing { transform-origin: 0 0; }
+.dragon-fly .dragon-wing { animation: dragon-flap 0.75s ease-in-out infinite alternate; }
+.dragon-rest .dragon-wing { animation: dragon-sway 4s ease-in-out infinite alternate; }
+.dragon-celebrate .dragon-wing { animation: dragon-sway 1.2s ease-in-out infinite alternate; }
+
+@keyframes dragon-flap {
+  from { transform: rotate(6deg) scaleY(1.08); }
+  to { transform: rotate(-24deg) scaleY(0.42); }
+}
+
+@keyframes dragon-sway {
+  from { transform: rotate(-2deg); }
+  to { transform: rotate(5deg); }
+}
+
+.dragon-blink { transform-origin: 40px -11px; animation: art-blink 5.5s infinite; }
+
+@keyframes art-blink {
+  0%, 95%, 100% { transform: scaleY(1); }
+  97.5% { transform: scaleY(0.08); }
+}
+
+/* The flight ends edge-on, and the resting dragon opens from there facing the text. */
+.hero-flight { animation: hero-flight 3.2s cubic-bezier(0.3, 0.1, 0.4, 1) both; }
+.hero-flight-arc { animation: hero-flight-arc 3.2s ease-in-out both; }
+.hero-landing { animation: hero-landing 0.35s ease-out; }
+.art-float { animation: art-float 6s ease-in-out infinite; }
+
+@keyframes hero-flight {
+  from { transform: translateX(-100vw); }
+  90% { transform: translateX(0); }
+  to { transform: translateX(0) scaleX(0); }
+}
+
+@keyframes hero-flight-arc {
+  from { transform: translateY(20%) rotate(-10deg); }
+  45% { transform: translateY(-35%) rotate(-4deg); }
+  to { transform: translateY(0) rotate(4deg); }
+}
+
+@keyframes hero-landing {
+  from { transform: scaleX(0); }
+}
+
+.celebration-dragon { animation: celebration-in 0.6s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+.celebration-spark { transform-origin: 60px 60px; animation: celebration-spark 1.6s ease-out 0.2s 2 both; }
+
+@keyframes celebration-in {
+  from { transform: translateY(24px) scale(0.6); opacity: 0; }
+}
+
+@keyframes celebration-spark {
+  from { transform: scale(0.35); opacity: 0; }
+  40% { opacity: 1; }
+  to { transform: scale(1.1); opacity: 0; }
+}
+
+.celebration-spark { stroke: var(--art-cyan); stroke-width: 3; stroke-linecap: round; }
+.art[data-motion='off'] .celebration-spark { opacity: 0; }
+
+.fox { stroke-linejoin: round; stroke-linecap: round; }
+.fox-plate { fill: var(--art-glow); stroke: var(--art-neon-soft); stroke-width: 2.5; }
+.fox-cheek { fill: var(--art-pale); stroke: var(--art-neon-soft); stroke-width: 1.5; }
+.fox-muzzle { fill: #ffffff; stroke: var(--art-neon-soft); stroke-width: 1.5; }
+.fox-screen { fill: var(--art-ink); stroke: var(--art-neon); stroke-width: 2; }
+.fox-seam { fill: none; stroke: var(--art-deep); stroke-width: 1.75; }
+.fox-circuit { fill: none; stroke: var(--art-cyan); stroke-width: 2; }
+.fox-nose { fill: var(--art-ink); }
+.fox-light { fill: var(--art-cyan); }
+.fox-eyes { fill: var(--art-cyan); transform-origin: 60px 61px; animation: art-blink 4.5s infinite; }

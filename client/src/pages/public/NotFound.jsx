@@ -1,28 +1,47 @@
+import SpaceScene from '../../components/art/SpaceScene';
+import useTour from '../../components/tour/useTour';
 import Button from '../../components/ui/Button';
 import { useAuth } from '../../context/AuthContext';
 import { dashboardPath } from '../../context/authPaths';
 import useDocumentTitle from '../../hooks/useDocumentTitle';
 
+const TOUR = [
+  {
+    target: '[data-tour="not-found-home"]',
+    title: 'Back to a page you know',
+    text: 'This button takes you to the NexLern home page.',
+  },
+  {
+    target: '[data-tour="not-found-courses"]',
+    title: 'Look for a course',
+    text: 'Or open the catalogue and search all courses.',
+  },
+];
+
 export default function NotFound() {
   const { user } = useAuth();
   useDocumentTitle('Page not found');
+  useTour('not-found', TOUR);
 
   return (
-    <div className="mx-auto max-w-xl px-4 py-20 text-center sm:px-6">
-      <p className="text-6xl font-extrabold text-primary" aria-hidden="true">
-        404
-      </p>
-      <h1 className="mt-4 text-2xl font-bold text-text-dark sm:text-3xl">Page not found</h1>
+    <div className="mx-auto max-w-4xl px-4 py-8 text-center sm:px-6 sm:py-10">
+      <SpaceScene />
+      <h1 className="mt-8 text-3xl font-bold text-text-dark sm:text-4xl">
+        <span className="sr-only">Error 404: </span>Page not found
+      </h1>
       <p className="mt-2 text-text-muted">The address may be mistyped, or the page may have moved.</p>
-      <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-        {user ? (
-          <Button to={dashboardPath(user.role)}>Go to your dashboard</Button>
-        ) : (
-          <Button to="/">Go to the home page</Button>
-        )}
-        <Button to="/courses" variant="outline">
+      <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+        <Button to="/" data-tour="not-found-home">
+          Go to the home page
+        </Button>
+        <Button to="/courses" variant="outline" data-tour="not-found-courses">
           Browse courses
         </Button>
+        {user && (
+          <Button to={dashboardPath(user.role)} variant="ghost">
+            Go to your dashboard
+          </Button>
+        )}
       </div>
     </div>
   );
