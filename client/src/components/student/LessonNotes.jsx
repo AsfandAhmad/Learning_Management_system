@@ -82,7 +82,7 @@ function Note({ note, onSeek, onSave, onDelete }) {
           <button
             type="button"
             onClick={() => onSeek(note.VideoTimestamp)}
-            className="rounded font-medium text-primary hover:underline"
+            className="rounded px-1 py-1.5 font-medium text-primary hover:underline"
           >
             Go to {formatClock(note.VideoTimestamp)}
           </button>
@@ -90,11 +90,11 @@ function Note({ note, onSeek, onSave, onDelete }) {
         <button
           type="button"
           onClick={() => setIsEditing(true)}
-          className="rounded font-medium text-primary hover:underline"
+          className="rounded px-1 py-1.5 font-medium text-primary hover:underline"
         >
           Edit
         </button>
-        <button type="button" onClick={onDelete} className="rounded font-medium text-danger hover:underline">
+        <button type="button" onClick={onDelete} className="rounded px-1 py-1.5 font-medium text-danger hover:underline">
           Delete
         </button>
       </div>

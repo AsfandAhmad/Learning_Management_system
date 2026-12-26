@@ -3,8 +3,11 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { coursesAPI, enrollmentsAPI } from '../../api/services';
 import { getErrorMessage } from '../../api/http';
 import CourseCard from '../../components/student/CourseCard';
+import Reveal from '../../components/effects/Reveal';
+import useTour from '../../components/tour/useTour';
 import { countOf } from '../../utils/format';
 import Button from '../../components/ui/Button';
+import Card from '../../components/ui/Card';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
 import Input from '../../components/ui/Input';
@@ -13,6 +16,19 @@ import Select from '../../components/ui/Select';
 import Spinner from '../../components/ui/Spinner';
 import { useToast } from '../../context/ToastContext';
 import useAsync from '../../hooks/useAsync';
+
+const TOUR = [
+  {
+    target: '[data-tour="course-filters"]',
+    title: 'Find a course',
+    text: 'Type a topic or an instructor, or pick a category and a level.',
+  },
+  {
+    target: '[data-tour="course-list"]',
+    title: 'Join a course',
+    text: 'Enroll starts the course right away. Details shows what it covers first.',
+  },
+];
 
 const toOptions = (values) => values.map((value) => ({ value, label: value }));
 const LEVEL_OPTIONS = toOptions(['Beginner', 'Intermediate', 'Advanced']);
@@ -27,6 +43,7 @@ function matches(course, { search, category, level }) {
 }
 
 export default function BrowseCourses() {
+  useTour('student-browse', TOUR);
   const navigate = useNavigate();
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -72,41 +89,43 @@ export default function BrowseCourses() {
 
     return (
       <>
-        <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Input
-            type="search"
-            label="Search"
-            placeholder="Title, topic or instructor"
-            value={filters.search}
-            onChange={setFilter('search')}
-            className="lg:col-span-2"
-          />
-          <Select
-            label="Category"
-            placeholder="All categories"
-            options={toOptions(categories)}
-            value={filters.category}
-            onChange={setFilter('category')}
-            className=""
-          />
-          <Select
-            label="Level"
-            placeholder="All levels"
-            options={LEVEL_OPTIONS}
-            value={filters.level}
-            onChange={setFilter('level')}
-            className=""
-          />
+        <div data-tour="course-filters">
+          <Card className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Input
+              type="search"
+              label="Search"
+              placeholder="Title, topic or instructor"
+              value={filters.search}
+              onChange={setFilter('search')}
+              className="lg:col-span-2"
+            />
+            <Select
+              label="Category"
+              placeholder="All categories"
+              options={toOptions(categories)}
+              value={filters.category}
+              onChange={setFilter('category')}
+              className=""
+            />
+            <Select
+              label="Level"
+              placeholder="All levels"
+              options={LEVEL_OPTIONS}
+              value={filters.level}
+              onChange={setFilter('level')}
+              className=""
+            />
+          </Card>
         </div>
         <p role="status" className="mb-4 text-sm text-text-muted">
           {countOf(visible.length, 'course')}
         </p>
         {visible.length > 0 ? (
-          <ul className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
+          <ul data-tour="course-list" className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
             {visible.map((course) => (
-              <li key={course.CourseID}>
+              <Reveal as="li" key={course.CourseID}>
                 <CourseCard course={course} onEnroll={enroll} enrolling={enrollingId === course.CourseID} />
-              </li>
+              </Reveal>
             ))}
           </ul>
         ) : (

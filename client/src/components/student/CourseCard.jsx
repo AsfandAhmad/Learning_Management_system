@@ -11,7 +11,7 @@ export default function CourseCard({ course, onEnroll, enrolling }) {
   const path = isEnrolled ? `/student/course/${course.CourseID}` : `/courses/${course.CourseID}`;
 
   return (
-    <Card className="flex h-full flex-col">
+    <Card hover className="flex h-full flex-col">
       <CourseThumbnail url={course.ThumbnailURL} />
       <div className="mt-4 flex flex-wrap gap-2">
         {course.Level && (

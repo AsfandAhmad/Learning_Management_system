@@ -3,16 +3,42 @@ import { getErrorMessage } from '../../api/http';
 import ContinueLearning from '../../components/student/ContinueLearning';
 import DeadlineList from '../../components/student/DeadlineList';
 import EnrolledCourseCard from '../../components/student/EnrolledCourseCard';
+import SectionHeading from '../../components/student/SectionHeading';
+import StatStrip from '../../components/student/StatStrip';
 import { findNextLesson } from '../../components/student/courseProgress';
+import Reveal from '../../components/effects/Reveal';
+import useTour from '../../components/tour/useTour';
 import { countOf } from '../../utils/format';
 import Button from '../../components/ui/Button';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
 import PageHeader from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner';
-import StatCard from '../../components/ui/StatCard';
 import { useAuth } from '../../context/AuthContext';
 import useAsync from '../../hooks/useAsync';
+
+const TOUR = [
+  {
+    target: '[data-tour="main-nav"]',
+    title: 'Find your way',
+    text: 'Your courses, progress, certificates and profile are all in this menu.',
+  },
+  {
+    target: '[data-tour="continue"]',
+    title: 'Pick up where you left off',
+    text: 'This button opens your next lesson.',
+  },
+  {
+    target: '[data-tour="deadlines"]',
+    title: 'Deadlines',
+    text: 'Assignments you still have to hand in, soonest first.',
+  },
+  {
+    target: '[data-tour="my-courses"]',
+    title: 'My courses',
+    text: 'Open any course to see its lessons, quizzes and assignments.',
+  },
+];
 
 async function loadDashboard() {
   const [courses, analytics, activity] = await Promise.all([
@@ -39,15 +65,6 @@ async function loadDashboard() {
   };
 }
 
-function Section({ title, className, children }) {
-  return (
-    <section className={className}>
-      <h2 className="mb-4 text-xl font-bold text-text-dark">{title}</h2>
-      {children}
-    </section>
-  );
-}
-
 function DashboardContent({ courses, activeCourses, analytics, current, nextLesson }) {
   if (courses.length === 0) {
     return (
@@ -61,47 +78,57 @@ function DashboardContent({ courses, activeCourses, analytics, current, nextLess
   }
 
   return (
-    <div className="space-y-8">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard label="Courses in progress" value={activeCourses.length} icon="book" />
-        <StatCard label="Courses completed" value={courses.length - activeCourses.length} icon="award" />
-        <StatCard label="Lessons completed" value={analytics.timeStats.LessonsCompleted} icon="check-circle" />
-        <StatCard label="Current streak" value={countOf(analytics.learningStreak.currentStreak, 'day')} icon="flame" />
+    <div className="space-y-10">
+      <div data-tour="continue">
+        {current ? (
+          <ContinueLearning course={current} lesson={nextLesson} />
+        ) : (
+          <EmptyState
+            icon="award"
+            title="All courses completed"
+            description="Find something new to learn."
+            action={<Button to="/student/courses">Browse courses</Button>}
+          />
+        )}
       </div>
 
-      <div className="grid items-start gap-8 lg:grid-cols-3">
-        <Section title="Continue learning" className="min-w-0 lg:col-span-2">
-          {current ? (
-            <ContinueLearning course={current} lesson={nextLesson} />
-          ) : (
-            <EmptyState
-              icon="award"
-              title="All courses completed"
-              description="Find something new to learn."
-              action={<Button to="/student/courses">Browse courses</Button>}
-            />
-          )}
-        </Section>
-        <Section title="Deadlines" className="min-w-0">
+      <StatStrip
+        items={[
+          { label: 'Courses in progress', value: activeCourses.length, icon: 'book' },
+          { label: 'Courses completed', value: courses.length - activeCourses.length, icon: 'award' },
+          { label: 'Lessons completed', value: analytics.timeStats.LessonsCompleted, icon: 'check-circle' },
+          { label: 'Current streak', value: countOf(analytics.learningStreak.currentStreak, 'day'), icon: 'flame' },
+        ]}
+      />
+
+      {/* Deadlines come first on a phone and sit beside the courses on a wide screen. */}
+      <div className="grid items-start gap-x-8 gap-y-10 lg:grid-cols-3">
+        <section data-tour="deadlines" className="min-w-0 lg:col-start-3">
+          <SectionHeading title="Deadlines" icon="calendar" />
           <DeadlineList courses={courses} />
-        </Section>
+        </section>
+        <section data-tour="my-courses" className="min-w-0 lg:col-span-2 lg:col-start-1 lg:row-start-1">
+          <SectionHeading title="My courses" icon="book">
+            <Button to="/student/courses" variant="ghost" size="sm" icon="plus">
+              Find more courses
+            </Button>
+          </SectionHeading>
+          <ul className="grid gap-6 sm:grid-cols-2">
+            {courses.map((course) => (
+              <Reveal as="li" key={course.CourseID}>
+                <EnrolledCourseCard course={course} />
+              </Reveal>
+            ))}
+          </ul>
+        </section>
       </div>
-
-      <Section title="My courses">
-        <ul className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
-          {courses.map((course) => (
-            <li key={course.CourseID}>
-              <EnrolledCourseCard course={course} />
-            </li>
-          ))}
-        </ul>
-      </Section>
     </div>
   );
 }
 
 export default function Dashboard() {
   const { user } = useAuth();
+  useTour('student-dashboard', TOUR);
   const { data, loading, error, reload } = useAsync(loadDashboard);
 
   return (

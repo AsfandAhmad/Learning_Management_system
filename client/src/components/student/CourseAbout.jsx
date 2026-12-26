@@ -8,14 +8,17 @@ import Card, { CardTitle } from '../ui/Card';
 import ConfirmDialog from '../ui/ConfirmDialog';
 import Icon from '../ui/Icon';
 
-function BulletCard({ title, items }) {
+function BulletCard({ title, icon, items }) {
   if (items.length === 0) return null;
   return (
     <Card>
       <CardTitle>{title}</CardTitle>
-      <ul className="mt-3 list-disc space-y-1 pl-5 text-text-muted">
+      <ul className="mt-4 space-y-2.5 text-text-muted">
         {items.map((item, index) => (
-          <li key={index}>{item}</li>
+          <li key={index} className="flex gap-3">
+            <Icon name={icon} className="mt-0.5 h-5 w-5 shrink-0 text-accent" />
+            <span className="min-w-0 break-words">{item}</span>
+          </li>
         ))}
       </ul>
     </Card>
@@ -74,12 +77,19 @@ export default function CourseAbout({ course }) {
       </Card>
       <Card>
         <CardTitle>Your instructor</CardTitle>
-        <p className="mt-3 font-medium text-text-dark">{course.TeacherName}</p>
-        {course.Qualification && <p className="text-sm text-text-muted">{course.Qualification}</p>}
-        {course.TeacherBio && <p className="mt-2 whitespace-pre-wrap break-words text-text-muted">{course.TeacherBio}</p>}
+        <div className="mt-4 flex items-center gap-3">
+          <span className="shrink-0 rounded-full bg-primary-light p-2.5 text-primary">
+            <Icon name="user" className="h-6 w-6" />
+          </span>
+          <div className="min-w-0 break-words">
+            <p className="font-medium text-text-dark">{course.TeacherName}</p>
+            {course.Qualification && <p className="text-sm text-text-muted">{course.Qualification}</p>}
+          </div>
+        </div>
+        {course.TeacherBio && <p className="mt-4 whitespace-pre-wrap break-words text-text-muted">{course.TeacherBio}</p>}
       </Card>
-      <BulletCard title="What you will learn" items={course.learningOutcomes} />
-      <BulletCard title="Before you start" items={course.prerequisitesList} />
+      <BulletCard title="What you will learn" icon="check" items={course.learningOutcomes} />
+      <BulletCard title="Before you start" icon="info" items={course.prerequisitesList} />
       {course.resources.length > 0 && (
         <Card>
           <CardTitle>Course resources</CardTitle>

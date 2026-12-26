@@ -37,7 +37,7 @@ export default function SubmissionDetails({ submission }) {
     <div className="space-y-4">
       <p className="text-sm text-text-muted">Submitted {formatDateTime(SubmittedAt)}</p>
       {SubmissionText && (
-        <p className="whitespace-pre-wrap break-words rounded-lg bg-surface-page p-4 text-text-dark">{SubmissionText}</p>
+        <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-raised p-4 text-text-dark">{SubmissionText}</p>
       )}
       {SubmissionLink && (
         <a

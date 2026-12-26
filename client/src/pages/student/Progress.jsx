@@ -1,7 +1,11 @@
+import { Suspense, lazy } from 'react';
 import { Link } from 'react-router-dom';
 import { progressAPI, studentAPI } from '../../api/services';
 import { getErrorMessage } from '../../api/http';
 import ActivityList from '../../components/student/ActivityList';
+import SectionHeading from '../../components/student/SectionHeading';
+import StatStrip from '../../components/student/StatStrip';
+import useTour from '../../components/tour/useTour';
 import { countOf, formatDuration, formatPercent } from '../../utils/format';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
@@ -11,10 +15,36 @@ import ErrorState from '../../components/ui/ErrorState';
 import PageHeader from '../../components/ui/PageHeader';
 import ProgressBar from '../../components/ui/ProgressBar';
 import Spinner from '../../components/ui/Spinner';
-import StatCard from '../../components/ui/StatCard';
 import useAsync from '../../hooks/useAsync';
 
+// The chart library is large, and only this page needs it.
+const CompletionChart = lazy(() => import('../../components/student/charts/CompletionChart'));
+const ResultCharts = lazy(() => import('../../components/student/charts/ResultCharts'));
+
 const RECENT_ACTIVITIES = 10;
+
+const TOUR = [
+  {
+    target: '[data-tour="progress-stats"]',
+    title: 'Your numbers',
+    text: 'What you have done so far across all your courses.',
+  },
+  {
+    target: '[data-tour="course-completion"]',
+    title: 'Course by course',
+    text: 'How much of each course is done. Choose a course to open it.',
+  },
+  {
+    target: '[data-tour="chart-range"]',
+    title: 'Change the period',
+    text: 'Show the last 30 or the last 90 days in the charts below.',
+  },
+  {
+    target: '[data-tour="result-charts"]',
+    title: 'Your charts',
+    text: 'Point at a bar for details, or open "Show the numbers" for a table.',
+  },
+];
 
 async function loadProgress() {
   const [analytics, courses, activity] = await Promise.all([
@@ -26,17 +56,6 @@ async function loadProgress() {
 }
 
 function CourseProgress({ courses }) {
-  if (courses.length === 0) {
-    return (
-      <EmptyState
-        icon="book"
-        title="No courses yet"
-        description="Enroll in a course to track your progress."
-        action={<Button to="/student/courses">Browse courses</Button>}
-      />
-    );
-  }
-
   return (
     <Card>
       <ul className="-my-5 divide-y divide-border">
@@ -70,42 +89,65 @@ function ProgressContent({ analytics, courses, activities }) {
   const { timeStats, quizStats, assignmentStats, learningStreak } = analytics;
 
   return (
-    <div className="space-y-8">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        <StatCard label="Lessons completed" value={timeStats.LessonsCompleted} icon="check-circle" />
-        <StatCard label="Time in lessons" value={formatDuration(timeStats.TotalTimeSpent)} icon="clock" />
-        <StatCard label="Current streak" value={countOf(learningStreak.currentStreak, 'day')} icon="flame" />
-        <StatCard label="Longest streak" value={countOf(learningStreak.longestStreak, 'day')} icon="award" />
-        <StatCard
-          label={`Average quiz score (${countOf(quizStats.QuizzesTaken, 'attempt')})`}
-          value={formatPercent(quizStats.AveragePercentage)}
-          icon="question"
-        />
-        <StatCard
-          label={`Average assignment grade (${assignmentStats.SubmissionsGraded} graded)`}
-          value={formatPercent(assignmentStats.AveragePercentage)}
-          icon="clipboard"
+    <div className="space-y-10">
+      <div data-tour="progress-stats">
+        <StatStrip
+          items={[
+            { label: 'Lessons completed', value: timeStats.LessonsCompleted, icon: 'check-circle' },
+            { label: 'Time in lessons', value: formatDuration(timeStats.TotalTimeSpent), icon: 'clock' },
+            { label: 'Current streak', value: countOf(learningStreak.currentStreak, 'day'), icon: 'flame' },
+            { label: 'Longest streak', value: countOf(learningStreak.longestStreak, 'day'), icon: 'award' },
+            {
+              label: `Average quiz score (${countOf(quizStats.QuizzesTaken, 'attempt')})`,
+              value: formatPercent(quizStats.AveragePercentage),
+              icon: 'question',
+            },
+            {
+              label: `Average assignment grade (${assignmentStats.SubmissionsGraded} graded)`,
+              value: formatPercent(assignmentStats.AveragePercentage),
+              icon: 'clipboard',
+            },
+          ]}
         />
       </div>
-      <div className="grid items-start gap-8 lg:grid-cols-2">
-        <section className="min-w-0">
-          <h2 className="mb-4 text-xl font-bold text-text-dark">Courses</h2>
-          <CourseProgress courses={courses} />
-        </section>
-        <section className="min-w-0">
-          <h2 className="mb-4 text-xl font-bold text-text-dark">Recent activity</h2>
-          {activities.length > 0 ? (
-            <ActivityList activities={activities} />
-          ) : (
-            <EmptyState icon="calendar" title="No activity yet" description="Lessons, quizzes and submissions appear here." />
-          )}
-        </section>
-      </div>
+
+      <section data-tour="course-completion">
+        <SectionHeading title="Courses" icon="book" />
+        {courses.length > 0 ? (
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <Suspense fallback={<Spinner centered />}>
+              <CompletionChart courses={courses} />
+            </Suspense>
+            <CourseProgress courses={courses} />
+          </div>
+        ) : (
+          <EmptyState
+            icon="book"
+            title="No courses yet"
+            description="Enroll in a course to track your progress."
+            action={<Button to="/student/courses">Browse courses</Button>}
+          />
+        )}
+      </section>
+
+      <Suspense fallback={<Spinner centered />}>
+        <ResultCharts />
+      </Suspense>
+
+      <section>
+        <SectionHeading title="Recent activity" icon="clock" />
+        {activities.length > 0 ? (
+          <ActivityList activities={activities} />
+        ) : (
+          <EmptyState icon="calendar" title="No activity yet" description="Lessons, quizzes and submissions appear here." />
+        )}
+      </section>
     </div>
   );
 }
 
 export default function Progress() {
+  useTour('student-progress', TOUR);
   const { data, loading, error, reload } = useAsync(loadProgress);
 
   return (

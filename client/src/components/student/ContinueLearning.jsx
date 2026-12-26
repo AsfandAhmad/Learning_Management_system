@@ -9,18 +9,26 @@ export default function ContinueLearning({ course, lesson }) {
   const coursePath = `/student/course/${course.CourseID}`;
 
   return (
-    <Card className="flex flex-col gap-5 sm:flex-row sm:items-center">
-      <CourseThumbnail url={course.ThumbnailURL} className="aspect-video w-full shrink-0 sm:w-56" />
-      <div className="min-w-0 flex-1">
-        <h3 className="break-words text-xl font-bold text-text-dark">{course.Title}</h3>
-        <p className="mb-4 mt-1 break-words text-text-muted">
+    <Card className="grid items-center gap-6 lg:grid-cols-[1fr_24rem] lg:gap-10 lg:p-8">
+      <div className="min-w-0">
+        <h2 className="font-semibold text-accent">Continue learning</h2>
+        <p className="mt-2 break-words text-2xl font-bold text-text-dark sm:text-3xl">{course.Title}</p>
+        <p className="mb-6 mt-2 break-words text-lg text-text-muted">
           {lesson ? `Next lesson: ${lesson.Title}` : 'This course has no lessons yet.'}
         </p>
         <ProgressBar value={course.ProgressPercentage} label="Progress" />
-        <Button to={lesson ? lessonPath(course.CourseID, lesson.LessonID) : coursePath} icon="play" className="mt-5">
-          {lesson ? 'Continue learning' : 'Open course'}
-        </Button>
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Button to={lesson ? lessonPath(course.CourseID, lesson.LessonID) : coursePath} icon="play" size="lg">
+            {lesson ? 'Continue learning' : 'Open course'}
+          </Button>
+          {lesson && (
+            <Button to={coursePath} variant="outline" size="lg">
+              All lessons
+            </Button>
+          )}
+        </div>
       </div>
+      <CourseThumbnail url={course.ThumbnailURL} className="order-first aspect-video w-full lg:order-none" />
     </Card>
   );
 }

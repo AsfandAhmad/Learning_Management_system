@@ -14,11 +14,11 @@ function Timer({ secondsLeft }) {
     <>
       <p
         role="timer"
-        className={`inline-flex items-center gap-2 text-lg font-semibold tabular-nums ${
+        className={`flex items-center gap-2 text-3xl font-bold tabular-nums ${
           isLow ? 'text-danger' : 'text-text-dark'
         }`}
       >
-        <Icon name="clock" />
+        <Icon name="clock" className="h-7 w-7" />
         <span className="sr-only">Time left</span>
         {formatClock(secondsLeft)}
       </p>
@@ -31,7 +31,7 @@ function Timer({ secondsLeft }) {
 
 function QuestionPicker({ questions, answers, currentIndex, onSelect }) {
   return (
-    <nav aria-label="Questions">
+    <nav aria-label="Questions" data-tour="quiz-questions">
       <ol className="flex flex-wrap gap-2">
         {questions.map(({ QuestionID }, index) => {
           const isAnswered = Boolean(answers[QuestionID]);
@@ -43,8 +43,8 @@ function QuestionPicker({ questions, answers, currentIndex, onSelect }) {
                 aria-current={index === currentIndex ? 'step' : undefined}
                 aria-label={`Question ${index + 1}, ${isAnswered ? 'answered' : 'not answered'}`}
                 className={`h-10 w-10 rounded-lg border-2 text-sm font-semibold ${
-                  isAnswered ? 'bg-primary text-white' : 'bg-surface-card text-text-dark hover:border-primary'
-                } ${index === currentIndex ? 'border-primary-dark ring-2 ring-primary/30' : 'border-border-strong'}`}
+                  isAnswered ? 'bg-primary text-white' : 'bg-surface-input text-text-dark hover:border-primary'
+                } ${index === currentIndex ? 'border-neon ring-2 ring-accent' : 'border-border-strong'}`}
               >
                 {index + 1}
               </button>
@@ -66,16 +66,16 @@ function Question({ question, number, total, selected, onSelect, disabled }) {
           </span>
           <span>{countOf(question.Marks, 'mark')}</span>
         </span>
-        <span className="mt-2 block whitespace-pre-wrap break-words text-lg font-semibold text-text-dark">
+        <span className="mt-2 block whitespace-pre-wrap break-words text-xl font-semibold text-text-dark">
           {question.QuestionText}
         </span>
       </legend>
-      <div className="mt-4 space-y-3">
+      <div className="mt-6 space-y-3">
         {getOptions(question).map(({ key, text }) => (
           <label
             key={key}
-            className={`flex cursor-pointer items-start gap-3 rounded-lg border-2 p-4 has-focus-visible:ring-2 has-focus-visible:ring-primary/40 ${
-              selected === key ? 'border-primary bg-primary-light' : 'border-border hover:border-border-strong'
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border-2 p-4 has-focus-visible:ring-2 has-focus-visible:ring-neon ${
+              selected === key ? 'border-primary bg-primary-light' : 'border-border-strong bg-surface-input hover:border-primary'
             }`}
           >
             <input
@@ -109,52 +109,54 @@ export default function QuizRunner({ questions, run }) {
   };
 
   return (
-    <Card className="max-w-3xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-text-muted">
+    <div className="grid items-start gap-6 lg:grid-cols-3">
+      <Card className="space-y-5 lg:sticky lg:top-24 lg:order-last">
+        {secondsLeft !== null && <Timer secondsLeft={secondsLeft} />}
+        <p className="text-text-muted">
           {questions.length - unanswered} of {questions.length} answered
         </p>
-        {secondsLeft !== null && <Timer secondsLeft={secondsLeft} />}
-      </div>
+        <QuestionPicker questions={questions} answers={attempt.answers} currentIndex={index} onSelect={setIndex} />
+      </Card>
 
-      <QuestionPicker questions={questions} answers={attempt.answers} currentIndex={index} onSelect={setIndex} />
+      <Card className="min-w-0 space-y-6 lg:col-span-2">
+        <Question
+          key={question.QuestionID}
+          question={question}
+          number={index + 1}
+          total={questions.length}
+          selected={attempt.answers[question.QuestionID]}
+          onSelect={(option) => answer(question.QuestionID, option)}
+          disabled={isTimeUp || isSubmitting}
+        />
 
-      <Question
-        key={question.QuestionID}
-        question={question}
-        number={index + 1}
-        total={questions.length}
-        selected={attempt.answers[question.QuestionID]}
-        onSelect={(option) => answer(question.QuestionID, option)}
-        disabled={isTimeUp || isSubmitting}
-      />
+        {isTimeUp && !error && (
+          <p role="status" className="text-text-dark">
+            Time is up. Submitting your answers.
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="rounded-lg bg-danger-light p-3 text-sm text-danger">
+            {error}
+            <span className="block">Your answers are still here, so you can submit again.</span>
+          </p>
+        )}
 
-      {isTimeUp && !error && (
-        <p role="status" className="text-text-dark">
-          Time is up. Submitting your answers.
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="rounded-lg bg-danger-light p-3 text-sm text-danger">
-          {error} Your answers are still here, so you can submit again.
-        </p>
-      )}
-
-      <div className="flex flex-wrap gap-3">
-        <Button variant="outline" icon="chevron-left" onClick={() => setIndex(index - 1)} disabled={index === 0}>
-          Previous
-        </Button>
-        <Button variant="outline" onClick={() => setIndex(index + 1)} disabled={index === questions.length - 1}>
-          Next
-        </Button>
-        <Button
-          onClick={isTimeUp ? submit : () => setIsConfirming(true)}
-          loading={isSubmitting}
-          className="sm:ml-auto"
-        >
-          Submit quiz
-        </Button>
-      </div>
+        <div data-tour="quiz-controls" className="flex flex-wrap gap-3 border-t border-border pt-5">
+          <Button variant="outline" icon="chevron-left" onClick={() => setIndex(index - 1)} disabled={index === 0}>
+            Previous
+          </Button>
+          <Button variant="outline" onClick={() => setIndex(index + 1)} disabled={index === questions.length - 1}>
+            Next
+          </Button>
+          <Button
+            onClick={isTimeUp ? submit : () => setIsConfirming(true)}
+            loading={isSubmitting}
+            className="w-full sm:ml-auto sm:w-auto"
+          >
+            Submit quiz
+          </Button>
+        </div>
+      </Card>
 
       <ConfirmDialog
         isOpen={isConfirming}
@@ -170,6 +172,6 @@ export default function QuizRunner({ questions, run }) {
         onClose={() => setIsConfirming(false)}
         loading={isSubmitting}
       />
-    </Card>
+    </div>
   );
 }

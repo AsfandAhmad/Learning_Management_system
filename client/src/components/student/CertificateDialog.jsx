@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
+import DragonCelebration from '../art/DragonCelebration';
 import CertificateSheet from './CertificateSheet';
 
 // While the dialog is open, printing the page prints only the certificate.
@@ -11,7 +12,6 @@ export default function CertificateDialog({ certificate, onClose }) {
     <>
       <Modal
         isOpen
-        size="lg"
         title={certificate.CourseTitle}
         onClose={onClose}
         footer={
@@ -25,7 +25,10 @@ export default function CertificateDialog({ certificate, onClose }) {
           </>
         }
       >
-        <CertificateSheet certificate={certificate} />
+        <div className="space-y-6">
+          <DragonCelebration message={`Well done, ${certificate.StudentName}! You finished the course.`} />
+          <CertificateSheet certificate={certificate} />
+        </div>
       </Modal>
       {createPortal(
         <div data-print-certificate className="hidden print:block">

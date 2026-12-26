@@ -19,7 +19,9 @@ export default function ActivityList({ activities }) {
           const { label, icon } = ACTIVITIES[ActivityType] ?? OTHER;
           return (
             <li key={ActivityLogID} className="flex items-start gap-3 py-3">
-              <Icon name={icon} className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
+              <span className="shrink-0 rounded-lg bg-primary-light p-2 text-primary">
+                <Icon name={icon} className="h-5 w-5" />
+              </span>
               <div className="min-w-0 flex-1 text-sm">
                 <p className="break-words font-medium text-text-dark">
                   {label}

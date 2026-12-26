@@ -1,16 +1,36 @@
 import { useState } from 'react';
 import { studentAPI } from '../../api/services';
 import { getErrorMessage } from '../../api/http';
+import CertificateCard from '../../components/student/CertificateCard';
 import CertificateDialog from '../../components/student/CertificateDialog';
+import SectionHeading from '../../components/student/SectionHeading';
+import useTour from '../../components/tour/useTour';
 import { formatDate } from '../../utils/format';
 import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import EmptyState from '../../components/ui/EmptyState';
 import ErrorState from '../../components/ui/ErrorState';
-import Icon from '../../components/ui/Icon';
 import PageHeader from '../../components/ui/PageHeader';
 import Spinner from '../../components/ui/Spinner';
 import useAsync from '../../hooks/useAsync';
+
+const TOUR = [
+  {
+    target: '[data-tour="main-nav"]',
+    title: 'Find your way',
+    text: 'Your dashboard shows the courses you still have to finish.',
+  },
+  {
+    target: '[data-tour="certificates"]',
+    title: 'Your certificates',
+    text: 'Open a certificate to print it or save it as a PDF.',
+  },
+  {
+    target: '[data-tour="awaiting"]',
+    title: 'Still on the way',
+    text: 'Courses you have finished whose instructor has not issued the certificate yet.',
+  },
+];
 
 async function loadCertificates() {
   const [certificates, courses] = await Promise.all([studentAPI.getCertificates(), studentAPI.getCourses()]);
@@ -20,54 +40,41 @@ async function loadCertificates() {
   };
 }
 
-function CertificateCard({ certificate, onView }) {
-  return (
-    <Card className="flex h-full flex-col">
-      <Icon name="award" className="h-10 w-10 text-primary" />
-      <h2 className="mt-4 break-words text-lg font-semibold text-text-dark">{certificate.CourseTitle}</h2>
-      <p className="text-sm text-text-muted">{certificate.TeacherName}</p>
-      <p className="mt-2 text-sm text-text-muted">Issued {formatDate(certificate.IssueDate)}</p>
-      <div className="mt-auto pt-4">
-        <Button variant="outline" fullWidth onClick={onView} aria-label={`View certificate for ${certificate.CourseTitle}`}>
-          View certificate
-        </Button>
-      </div>
-    </Card>
-  );
-}
-
 function CertificatesContent({ certificates, awaiting }) {
   const [opened, setOpened] = useState(null);
 
   return (
-    <div className="space-y-8">
-      {certificates.length > 0 ? (
-        <ul className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3">
-          {certificates.map((certificate) => (
-            <li key={certificate.CertificateID}>
-              <CertificateCard certificate={certificate} onView={() => setOpened(certificate)} />
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <EmptyState
-          icon="award"
-          title="No certificates yet"
-          description="Complete every lesson of a course, and its instructor can issue your certificate."
-          action={<Button to="/student/dashboard">Go to my courses</Button>}
-        />
-      )}
+    <div className="space-y-10">
+      <div data-tour="certificates">
+        {certificates.length > 0 ? (
+          <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {certificates.map((certificate) => (
+              <li key={certificate.CertificateID}>
+                <CertificateCard certificate={certificate} onView={() => setOpened(certificate)} />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState
+            icon="award"
+            title="No certificates yet"
+            description="Complete every lesson of a course, and its instructor can issue your certificate."
+            action={<Button to="/student/dashboard">Go to my courses</Button>}
+          />
+        )}
+      </div>
 
       {awaiting.length > 0 && (
-        <section>
-          <h2 className="mb-4 text-xl font-bold text-text-dark">Waiting for the instructor</h2>
+        <section data-tour="awaiting">
+          <SectionHeading title="Waiting for the instructor" icon="clock" />
           <Card>
             <ul className="-my-3 divide-y divide-border">
               {awaiting.map((course) => (
                 <li key={course.CourseID} className="py-3">
                   <p className="break-words font-semibold text-text-dark">{course.Title}</p>
                   <p className="text-sm text-text-muted">
-                    Completed {formatDate(course.CompletionDate)}. {course.TeacherName} has not issued the certificate yet.
+                    {course.CompletionDate && `Completed ${formatDate(course.CompletionDate)}. `}
+                    {course.TeacherName} has not issued the certificate yet.
                   </p>
                 </li>
               ))}
@@ -82,6 +89,7 @@ function CertificatesContent({ certificates, awaiting }) {
 }
 
 export default function Certificates() {
+  useTour('student-certificates', TOUR);
   const { data, loading, error, reload } = useAsync(loadCertificates);
 
   return (

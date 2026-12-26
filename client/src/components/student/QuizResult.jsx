@@ -1,6 +1,8 @@
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Card from '../ui/Card';
+import ProgressRing from './ProgressRing';
+import SectionHeading from './SectionHeading';
 import { getOptions } from './quizOptions';
 
 function optionTag(key, { Selected, Correct }) {
@@ -54,33 +56,37 @@ export default function QuizResult({ questions, result, backTo, onRetake }) {
   const outcomes = new Map(result.results.map((outcome) => [outcome.QuestionID, outcome]));
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <Card>
-        <div role="status">
-          <Badge variant={result.Passed ? 'success' : 'danger'}>{result.Passed ? 'Passed' : 'Not passed'}</Badge>
-          <p className="mt-3 text-4xl font-bold text-text-dark">{result.Percentage}%</p>
-          <p className="mt-1 text-text-muted">
+    <div className="grid items-start gap-6 lg:grid-cols-3">
+      <Card className="lg:sticky lg:top-24">
+        <div role="status" className="flex flex-col items-center text-center">
+          <ProgressRing value={result.Percentage} label="Your score" className="h-36 w-36" />
+          <Badge variant={result.Passed ? 'success' : 'danger'} className="mt-5">
+            {result.Passed ? 'Passed' : 'Not passed'}
+          </Badge>
+          <p className="mt-3 text-lg text-text-dark">
             You scored {result.Score} of {result.TotalMarks} marks.
           </p>
         </div>
-        <div className="mt-5 flex flex-wrap gap-3">
+        <div className="mt-6 grid gap-3">
           <Button to={backTo}>Back to course</Button>
           <Button variant="outline" onClick={onRetake}>
             Retake quiz
           </Button>
         </div>
       </Card>
-      <h2 className="text-xl font-bold text-text-dark">Review your answers</h2>
-      {questions
-        .filter(({ QuestionID }) => outcomes.has(QuestionID))
-        .map((question, index) => (
-          <ReviewedQuestion
-            key={question.QuestionID}
-            question={question}
-            number={index + 1}
-            outcome={outcomes.get(question.QuestionID)}
-          />
-        ))}
+      <section data-tour="quiz-review" className="min-w-0 space-y-4 lg:col-span-2">
+        <SectionHeading title="Review your answers" icon="clipboard" />
+        {questions
+          .filter(({ QuestionID }) => outcomes.has(QuestionID))
+          .map((question, index) => (
+            <ReviewedQuestion
+              key={question.QuestionID}
+              question={question}
+              number={index + 1}
+              outcome={outcomes.get(question.QuestionID)}
+            />
+          ))}
+      </section>
     </div>
   );
 }

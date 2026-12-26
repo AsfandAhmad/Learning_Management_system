@@ -38,14 +38,14 @@ export default function DeadlineList({ courses }) {
 
   return (
     <Card>
-      <ul className="-my-3 divide-y divide-border">
+      <ul className="-my-4 divide-y divide-border">
         {deadlines.map((assignment) => {
           const status = assignmentStatus(assignment);
           return (
-            <li key={assignment.AssignmentID} className="py-3">
+            <li key={assignment.AssignmentID} className="relative py-4">
               <Link
                 to={`/student/course/${assignment.CourseID}/assignment/${assignment.AssignmentID}`}
-                className="break-words rounded font-semibold text-text-dark hover:text-primary"
+                className="break-words font-semibold text-text-dark after:absolute after:inset-0 after:rounded-lg hover:text-primary"
               >
                 {assignment.Title}
               </Link>

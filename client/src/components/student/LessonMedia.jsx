@@ -31,7 +31,7 @@ function VideoPlayer({ url, title, player, resumeAt }) {
       onLoadedMetadata={resume}
       onTimeUpdate={({ target }) => player.setPosition(target.currentTime)}
       onEnded={() => player.setPosition(0)}
-      className="max-h-[70vh] w-full rounded-xl bg-black"
+      className="neon-border max-h-[70vh] w-full rounded-xl bg-black"
     />
   );
 }
@@ -49,8 +49,9 @@ export default function LessonMedia({ media, title, player, resumeAt }) {
           src={embedUrl}
           title={`Video: ${title}`}
           allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-          allowFullScreen
-          className="aspect-video w-full rounded-xl border border-border bg-black"
+          // YouTube refuses to play in a page that hides where the request comes from.
+          referrerPolicy="strict-origin-when-cross-origin"
+          className="neon-border aspect-video w-full rounded-xl bg-black"
         />
         <OpenLink url={url}>Open the video in a new tab</OpenLink>
       </div>
@@ -63,7 +64,7 @@ export default function LessonMedia({ media, title, player, resumeAt }) {
         <iframe
           src={url}
           title={`Document: ${title}`}
-          className="h-[70vh] w-full rounded-xl border border-border bg-surface-card"
+          className="neon-border h-[70vh] w-full rounded-xl bg-surface-card"
         />
         <OpenLink url={url}>Open the document in a new tab</OpenLink>
       </div>
@@ -71,7 +72,7 @@ export default function LessonMedia({ media, title, player, resumeAt }) {
   }
 
   return (
-    <div className="rounded-xl border border-border bg-surface-card p-4 sm:p-6">
+    <div className="glass rounded-xl p-4 sm:p-6">
       <OpenLink url={url}>Open the lesson resource</OpenLink>
     </div>
   );

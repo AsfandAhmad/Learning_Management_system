@@ -3,14 +3,12 @@ import { assignmentsAPI, coursesAPI, quizzesAPI } from '../../api/services';
 import AssignmentCard from '../../components/student/AssignmentCard';
 import CourseAbout from '../../components/student/CourseAbout';
 import CourseOutline from '../../components/student/CourseOutline';
+import CourseProgressCard from '../../components/student/CourseProgressCard';
 import LoadError from '../../components/student/LoadError';
 import QuizCard from '../../components/student/QuizCard';
-import { findNextLesson, flattenLessons, isCompleted, lessonPath } from '../../components/student/courseProgress';
-import Button from '../../components/ui/Button';
-import Card from '../../components/ui/Card';
+import useTour from '../../components/tour/useTour';
 import EmptyState from '../../components/ui/EmptyState';
 import PageHeader from '../../components/ui/PageHeader';
-import ProgressBar from '../../components/ui/ProgressBar';
 import Spinner from '../../components/ui/Spinner';
 import Tabs from '../../components/ui/Tabs';
 import useAsync from '../../hooks/useAsync';
@@ -30,36 +28,26 @@ function CardGrid({ children }) {
   return <ul className="grid gap-6 md:grid-cols-2">{children}</ul>;
 }
 
-function ProgressCard({ course }) {
-  const lessons = flattenLessons(course);
-  const completed = lessons.filter(isCompleted).length;
-  const next = findNextLesson(course);
-  const isFinished = completed === lessons.length;
-
-  let label = 'Continue learning';
-  if (isFinished) label = 'Review lessons';
-  else if (completed === 0) label = 'Start learning';
-
-  return (
-    <Card className="mb-6 flex flex-col gap-5 sm:flex-row sm:items-center">
-      <div className="min-w-0 flex-1">
-        <ProgressBar value={course.ProgressPercentage} label={`${completed} of ${lessons.length} lessons completed`} />
-        {next && (
-          <p className="mt-3 break-words text-sm text-text-muted">
-            {isFinished ? 'You have completed every lesson.' : `Next: ${next.Title}`}
-          </p>
-        )}
-      </div>
-      {next && (
-        <Button to={lessonPath(course.CourseID, next.LessonID)} icon="play">
-          {label}
-        </Button>
-      )}
-    </Card>
-  );
-}
+const TOUR = [
+  {
+    target: '[data-tour="course-progress"]',
+    title: 'Your progress',
+    text: 'This card shows how far you are and opens your next lesson.',
+  },
+  {
+    target: '[data-tour="course-tabs"]',
+    title: 'What is in the course',
+    text: 'Switch between lessons, quizzes, assignments and details about the course.',
+  },
+  {
+    target: '[data-tour="main-nav"]',
+    title: 'Going back',
+    text: 'Dashboard takes you back to all your courses.',
+  },
+];
 
 export default function CourseDetail() {
+  useTour('student-course', TOUR);
   const { courseId } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const { data, loading, error, reload } = useAsync(() => loadCourse(courseId), [courseId]);
@@ -124,12 +112,16 @@ export default function CourseDetail() {
         subtitle={[course.TeacherName, course.Level].filter(Boolean).join(' · ')}
         breadcrumbs={[{ label: 'Dashboard', to: '/student/dashboard' }, { label: course.Title }]}
       />
-      <ProgressCard course={course} />
-      <Tabs
-        tabs={tabs}
-        activeTab={searchParams.get('tab') ?? 'lessons'}
-        onChange={(tab) => setSearchParams({ tab }, { replace: true })}
-      />
+      <div data-tour="course-progress">
+        <CourseProgressCard course={course} />
+      </div>
+      <div data-tour="course-tabs">
+        <Tabs
+          tabs={tabs}
+          activeTab={searchParams.get('tab') ?? 'lessons'}
+          onChange={(tab) => setSearchParams({ tab }, { replace: true })}
+        />
+      </div>
     </>
   );
 }

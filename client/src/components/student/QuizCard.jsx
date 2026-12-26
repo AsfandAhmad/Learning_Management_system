@@ -1,6 +1,7 @@
 import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Card from '../ui/Card';
+import Icon from '../ui/Icon';
 import { countOf, formatDate } from '../../utils/format';
 
 export default function QuizCard({ quiz, courseId }) {
@@ -12,23 +13,26 @@ export default function QuizCard({ quiz, courseId }) {
   ].filter(Boolean);
 
   return (
-    <Card className="flex h-full flex-col">
-      <div className="flex items-start justify-between gap-3">
-        <h2 className="min-w-0 break-words text-lg font-semibold text-text-dark">{Title}</h2>
+    <Card hover className="flex h-full flex-col">
+      <div className="flex items-start gap-3">
+        <span className="shrink-0 rounded-lg bg-primary-light p-2 text-primary">
+          <Icon name="question" className="h-6 w-6" />
+        </span>
+        <h2 className="mt-1 min-w-0 flex-1 break-words text-lg font-semibold text-text-dark">{Title}</h2>
         {LastAttempt && (
-          <Badge variant="info" size="sm" className="shrink-0">
+          <Badge variant="info" size="sm" className="mt-1.5 shrink-0">
             Attempted
           </Badge>
         )}
       </div>
-      <p className="mt-1 text-sm text-text-muted">{details.join(' · ')}</p>
+      <p className="mt-3 text-sm text-text-muted">{details.join(' · ')}</p>
       {Description && <p className="mt-3 line-clamp-3 text-sm text-text-muted">{Description}</p>}
       {LastAttempt && (
-        <p className="mt-3 text-sm text-text-dark">
+        <p className="mt-3 font-semibold text-text-dark">
           Last score: {LastAttempt.Score} of {TotalMarks} on {formatDate(LastAttempt.SubmittedAt)}
         </p>
       )}
-      <div className="mt-auto pt-4">
+      <div className="mt-auto pt-5">
         {QuestionCount > 0 ? (
           <Button
             to={`/student/course/${courseId}/quiz/${QuizID}`}
