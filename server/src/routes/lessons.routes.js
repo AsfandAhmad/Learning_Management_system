@@ -13,18 +13,20 @@ import {
   getStudentNotes,
   loadLesson,
   loadLessonParent,
+  renameDocument,
   requireContentAccess,
   requireEnrollment,
-  requireLessonOwner,
   requireOwnerOrAdmin,
+  requireVisibleLesson,
   saveStudentNote,
+  setLessonVisibility,
   updateLesson,
   updateLessonProgress,
   updateStudentNote,
   uploadLessonDocument,
   uploadLessonVideo
 } from "../controllers/lessons.controller.js";
-import { isAuth, isInstructor, isStudent } from "../middleware/auth.js";
+import { isAuth, isContentEditor, isStudent } from "../middleware/auth.js";
 import { uploadDocument, uploadVideo } from "../utils/fileUpload.js";
 import { numericParam, requireNumericParams } from "../utils/validate.js";
 
@@ -34,25 +36,27 @@ router.use(requireNumericParams("courseId", "sectionId"));
 router.param("lessonId", numericParam);
 router.param("noteId", numericParam);
 
-const asMember = [isAuth, loadLesson, requireContentAccess];
-const asOwner = [isAuth, isInstructor, loadLesson, requireLessonOwner];
-const asStudent = [isAuth, isStudent, loadLesson, requireEnrollment];
+const asMember = [isAuth, loadLesson, requireVisibleLesson, requireContentAccess];
+const asEditor = [isAuth, isContentEditor, loadLesson, requireOwnerOrAdmin];
+const asStudent = [isAuth, isStudent, loadLesson, requireVisibleLesson, requireEnrollment];
 
 router.get("/", isAuth, loadLessonParent, requireContentAccess, getLessons);
-router.post("/", isAuth, isInstructor, loadLessonParent, requireLessonOwner, createLesson);
+router.post("/", isAuth, isContentEditor, loadLessonParent, requireOwnerOrAdmin, createLesson);
 
 router.get("/:lessonId", asMember, getLessonById);
-router.put("/:lessonId", asOwner, updateLesson);
-router.delete("/:lessonId", asOwner, deleteLesson);
+router.put("/:lessonId", asEditor, updateLesson);
+router.delete("/:lessonId", asEditor, deleteLesson);
+router.patch("/:lessonId/visibility", asEditor, setLessonVisibility);
 router.get("/:lessonId/views", isAuth, loadLesson, requireOwnerOrAdmin, getLessonViews);
 
 router.get("/:lessonId/videos", asMember, getLessonVideos);
-router.post("/:lessonId/videos/upload", asOwner, uploadVideo, uploadLessonVideo);
-router.delete("/:lessonId/videos/:videoId", asOwner, deleteVideo);
+router.post("/:lessonId/videos/upload", asEditor, uploadVideo, uploadLessonVideo);
+router.delete("/:lessonId/videos/:videoId", asEditor, deleteVideo);
 
 router.get("/:lessonId/documents", asMember, getLessonDocuments);
-router.post("/:lessonId/documents/upload", asOwner, uploadDocument, uploadLessonDocument);
-router.delete("/:lessonId/documents/:docId", asOwner, deleteDocument);
+router.post("/:lessonId/documents/upload", asEditor, uploadDocument, uploadLessonDocument);
+router.patch("/:lessonId/documents/:docId", asEditor, renameDocument);
+router.delete("/:lessonId/documents/:docId", asEditor, deleteDocument);
 
 router.put("/:lessonId/progress", asStudent, updateLessonProgress);
 

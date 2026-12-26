@@ -11,6 +11,7 @@ import {
   getStudentDetails,
   toggleStudentStatus,
   getAllCourses,
+  getContent,
   getStatistics
 } from "../controllers/admin.controller.js";
 import { isAuth, isAdmin } from "../middleware/auth.js";
@@ -42,6 +43,9 @@ router.patch("/students/:studentId/status", toggleStudentStatus);
 
 // Course overview (all statuses)
 router.get("/courses", getAllCourses);
+
+// Lessons and documents of every course
+router.get("/content", getContent);
 
 // Statistics
 router.get("/statistics", getStatistics);

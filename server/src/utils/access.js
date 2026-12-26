@@ -18,10 +18,13 @@ export async function ownsCourse(teacherId, courseId) {
   return rows.length > 0;
 }
 
-// Full course content is for admins, the owning teacher and enrolled students.
-export async function canAccessContent(user, courseId) {
+// Admins and the owning teacher edit a course's content and see its hidden lessons.
+export async function canManageContent(user, courseId) {
   if (!user) return false;
-  if (user.adminId) return true;
-  if (user.teacherId) return ownsCourse(user.teacherId, courseId);
-  return isEnrolled(user.studentId, courseId);
+  return !!user.adminId || ownsCourse(user.teacherId, courseId);
+}
+
+// Full course content is for those who manage it and for enrolled students.
+export async function canAccessContent(user, courseId) {
+  return (await canManageContent(user, courseId)) || isEnrolled(user?.studentId, courseId);
 }

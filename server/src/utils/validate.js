@@ -24,6 +24,12 @@ export const readField = (body, name) => {
   return body[camel];
 };
 
+// Reads a text filter from a query string; repeated or nested parameters are ignored.
+export const queryText = (value) => (typeof value === "string" ? value.trim() : "");
+
+// Search text for LIKE, with its wildcards taken literally.
+export const likePattern = (search) => `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+
 export const parseText = (value, label, { max, required = false } = {}) => {
   if (value === undefined) return undefined;
   const text = value === null ? "" : value;

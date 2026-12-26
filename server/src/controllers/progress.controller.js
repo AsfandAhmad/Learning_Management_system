@@ -1,5 +1,6 @@
 import { pool } from "../config/db.js";
 import { httpError, parseId, requireCourseOwner, toNumbers } from "../utils/assessment.js";
+import { parseChoice } from "../utils/validate.js";
 
 // Rounded down like Enrollment.ProgressPercentage, so 100 always means finished.
 const percentage = (part, total) => (total > 0 ? Math.floor((part * 100) / total) : 0);
@@ -22,7 +23,7 @@ export async function getCourseProgress(req, res, next) {
                     COUNT(l.LessonID) AS totalLessons,
                     COUNT(lp.LessonID) AS completedLessons
              FROM Section s
-             LEFT JOIN Lesson l ON l.SectionID = s.SectionID
+             LEFT JOIN Lesson l ON l.SectionID = s.SectionID AND l.HiddenBy IS NULL
              LEFT JOIN LessonProgress lp ON lp.LessonID = l.LessonID AND lp.StudentID = ? AND lp.Completed = TRUE
              WHERE s.CourseID = ?
              GROUP BY s.SectionID
@@ -92,9 +93,10 @@ export async function getStudentAnalytics(req, res, next) {
             ),
             pool.query(
                 `SELECT COALESCE(SUM(TimeSpent), 0) AS TotalTimeSpent,
-                        COUNT(CASE WHEN Completed THEN 1 END) AS LessonsCompleted
-                 FROM LessonProgress
-                 WHERE StudentID = ?`,
+                        COUNT(CASE WHEN lp.Completed AND l.HiddenBy IS NULL THEN 1 END) AS LessonsCompleted
+                 FROM LessonProgress lp
+                 JOIN Lesson l ON l.LessonID = lp.LessonID
+                 WHERE lp.StudentID = ?`,
                 [studentId]
             ),
             pool.query(
@@ -135,6 +137,81 @@ export async function getStudentAnalytics(req, res, next) {
     } catch (e) { next(e); }
 }
 
+const CHART_RANGES = ["30", "90"];
+
+// Counts per day are taken from the attempts and submissions themselves. Lessons are those the student worked on.
+const loadDailyActivity = async (studentId, firstDay) => {
+    const perDay = (table) =>
+        `SELECT DATE(SubmittedAt) AS Day, COUNT(*) AS Total FROM ${table}
+         WHERE StudentID = ? AND SubmittedAt >= CURDATE() - INTERVAL ? DAY GROUP BY Day`;
+    const [rows] = await pool.query(
+        `WITH RECURSIVE days AS (
+             SELECT CURDATE() - INTERVAL ? DAY AS Day
+             UNION ALL
+             SELECT Day + INTERVAL 1 DAY FROM days WHERE Day < CURDATE()
+         )
+         SELECT days.Day AS Date, COALESCE(lessons.Total, 0) AS Lessons, COALESCE(quizzes.Total, 0) AS Quizzes,
+                COALESCE(submissions.Total, 0) AS Submissions
+         FROM days
+         LEFT JOIN (
+             SELECT al.ActivityDate AS Day, COUNT(DISTINCT al.LessonID) AS Total
+             FROM ActivityLog al
+             JOIN Lesson l ON l.LessonID = al.LessonID AND l.HiddenBy IS NULL
+             WHERE al.StudentID = ? AND al.ActivityType = 'LessonView' AND al.ActivityDate >= CURDATE() - INTERVAL ? DAY
+             GROUP BY al.ActivityDate
+         ) lessons ON lessons.Day = days.Day
+         LEFT JOIN (${perDay("QuizAttempt")}) quizzes ON quizzes.Day = days.Day
+         LEFT JOIN (${perDay("AssignmentSubmission")}) submissions ON submissions.Day = days.Day
+         ORDER BY days.Day`,
+        [firstDay, studentId, firstDay, studentId, firstDay, studentId, firstDay]
+    );
+    return rows;
+};
+
+// GET the data behind the student's charts for the last 30 or 90 days, today included
+export async function getStudentCharts(req, res, next) {
+    try {
+        const { studentId } = req.user;
+        const firstDay = Number(parseChoice(req.query.days, "Days", CHART_RANGES) ?? CHART_RANGES[0]) - 1;
+
+        // Marks can shrink after grading, for example when a question is removed, so results stop at 100.
+        const [activityByDay, [quizScores], [assignmentGrades]] = await Promise.all([
+            loadDailyActivity(studentId, firstDay),
+            pool.query(
+                `SELECT q.Title AS QuizTitle, c.Title AS CourseTitle, qa.SubmittedAt,
+                        LEAST(100, ROUND(qa.Score * 100 / SUM(COALESCE(qu.Marks, 1)), 1)) AS Percentage
+                 FROM QuizAttempt qa
+                 JOIN Quiz q ON q.QuizID = qa.QuizID
+                 JOIN Course c ON c.CourseID = q.CourseID
+                 JOIN QuizQuestions qq ON qq.QuizID = q.QuizID
+                 JOIN Question qu ON qu.QuestionID = qq.QuestionID
+                 WHERE qa.StudentID = ? AND qa.Score IS NOT NULL AND qa.SubmittedAt >= CURDATE() - INTERVAL ? DAY
+                 GROUP BY qa.AttemptID
+                 HAVING Percentage IS NOT NULL
+                 ORDER BY qa.SubmittedAt, qa.AttemptID`,
+                [studentId, firstDay]
+            ),
+            pool.query(
+                `SELECT a.Title AS AssignmentTitle, c.Title AS CourseTitle, sub.GradedAt,
+                        LEAST(100, ROUND(sub.MarksObtained * 100 / a.MaxMarks, 1)) AS Percentage
+                 FROM AssignmentSubmission sub
+                 JOIN Assignment a ON a.AssignmentID = sub.AssignmentID
+                 JOIN Course c ON c.CourseID = a.CourseID
+                 WHERE sub.StudentID = ? AND sub.MarksObtained IS NOT NULL AND a.MaxMarks > 0
+                   AND sub.GradedAt >= CURDATE() - INTERVAL ? DAY
+                 ORDER BY sub.GradedAt, sub.SubmissionID`,
+                [studentId, firstDay]
+            )
+        ]);
+
+        res.json({
+            activityByDay,
+            quizScores: quizScores.map((row) => toNumbers(row, ["Percentage"])),
+            assignmentGrades: assignmentGrades.map((row) => toNumbers(row, ["Percentage"]))
+        });
+    } catch (e) { next(e); }
+}
+
 // GET progress of everyone enrolled in a course (course owner)
 export async function getCourseEnrollmentProgress(req, res, next) {
     try {
@@ -152,7 +229,7 @@ export async function getCourseEnrollmentProgress(req, res, next) {
                  FROM LessonProgress lp
                  JOIN Lesson l ON l.LessonID = lp.LessonID
                  JOIN Section sec ON sec.SectionID = l.SectionID
-                 WHERE sec.CourseID = ? AND lp.Completed = TRUE
+                 WHERE sec.CourseID = ? AND l.HiddenBy IS NULL AND lp.Completed = TRUE
                  GROUP BY lp.StudentID
              ) done ON done.StudentID = e.StudentID
              WHERE e.CourseID = ?
@@ -165,7 +242,7 @@ export async function getCourseEnrollmentProgress(req, res, next) {
                     COUNT(CASE WHEN Status = 'Active' THEN 1 END) AS ActiveStudents,
                     COUNT(*) AS TotalStudents,
                     (SELECT COUNT(*) FROM Lesson l JOIN Section sec ON sec.SectionID = l.SectionID
-                     WHERE sec.CourseID = ?) AS TotalLessons
+                     WHERE sec.CourseID = ? AND l.HiddenBy IS NULL) AS TotalLessons
              FROM Enrollment
              WHERE CourseID = ?`,
             [courseId, courseId]

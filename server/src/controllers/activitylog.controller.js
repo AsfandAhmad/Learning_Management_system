@@ -16,8 +16,8 @@ async function courseActivityFilter(req) {
     const courseId = parseId(req.params.courseId, "course id");
     const viewer = await requireCourseViewer(req.user, courseId);
     return viewer === "student"
-        ? { where: "al.CourseID = ? AND al.StudentID = ?", values: [courseId, req.user.studentId] }
-        : { where: "al.CourseID = ?", values: [courseId] };
+        ? { viewer, where: "al.CourseID = ? AND al.StudentID = ?", values: [courseId, req.user.studentId] }
+        : { viewer, where: "al.CourseID = ?", values: [courseId] };
 }
 
 // GET the student's own recent activities
@@ -95,14 +95,14 @@ export async function getCourseActivityStats(req, res, next) {
 // GET activity history of a lesson
 export async function getLessonActivityHistory(req, res, next) {
     try {
-        const { where, values } = await courseActivityFilter(req);
+        const { viewer, where, values } = await courseActivityFilter(req);
         const [activities] = await pool.query(
             `SELECT al.LogID, al.ActivityDate, al.ActivityType,
                     l.Title AS LessonTitle, s.Title AS SectionTitle
              FROM ActivityLog al
              JOIN Lesson l ON al.LessonID = l.LessonID
              JOIN Section s ON l.SectionID = s.SectionID
-             WHERE ${where} AND al.LessonID = ?
+             WHERE ${where} AND al.LessonID = ? ${viewer === "student" ? "AND l.HiddenBy IS NULL" : ""}
              ORDER BY al.ActivityDate DESC, al.LogID DESC
              LIMIT 500`,
             [...values, parseId(req.params.lessonId, "lesson id")]

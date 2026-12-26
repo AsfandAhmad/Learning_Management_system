@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
     getCourseProgress,
     getStudentAnalytics,
+    getStudentCharts,
     getCourseEnrollmentProgress,
     getInstructorAnalytics
 } from "../controllers/progress.controller.js";
@@ -12,6 +13,7 @@ const router = Router();
 // Student routes
 router.get("/course/:courseId", isAuth, isStudent, getCourseProgress);
 router.get("/student/analytics", isAuth, isStudent, getStudentAnalytics);
+router.get("/student/charts", isAuth, isStudent, getStudentCharts);
 
 // Instructor routes
 router.get("/course/:courseId/enrollments", isAuth, isInstructor, getCourseEnrollmentProgress);

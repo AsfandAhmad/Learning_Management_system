@@ -51,6 +51,22 @@ export async function isInstructor(req, res, next) {
   }
 }
 
+// Lesson content is edited by teachers and admins. A deleted admin's token would otherwise still work.
+export async function isContentEditor(req, res, next) {
+  if (!req.user?.adminId) {
+    if (req.user?.teacherId) return isInstructor(req, res, next);
+    return res.status(403).json({ message: "Unauthorized - Teacher or admin access required" });
+  }
+
+  try {
+    const [rows] = await pool.query("SELECT 1 FROM Admin WHERE AdminID = ?", [req.user.adminId]);
+    if (!rows.length) return res.status(403).json({ message: "Your admin account no longer exists" });
+    next();
+  } catch (e) {
+    next(e);
+  }
+}
+
 export async function isStudent(req, res, next) {
   if (!req.user?.studentId) {
     return res.status(403).json({ message: "Unauthorized - Student access required" });

@@ -50,7 +50,8 @@ export async function getStudentCourses(req, res, next) {
               c.CourseID, c.Title, c.Description, c.Category, c.Level, c.ThumbnailURL,
               t.FullName AS TeacherName, t.TeacherID,
               (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount,
-              (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = c.CourseID) AS LessonCount
+              (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
+               WHERE s.CourseID = c.CourseID AND l.HiddenBy IS NULL) AS LessonCount
        FROM Enrollment e
        JOIN Course c ON e.CourseID = c.CourseID
        JOIN Teacher t ON c.TeacherID = t.TeacherID
@@ -70,11 +71,12 @@ export async function getStudentProgress(req, res, next) {
             `SELECT c.CourseID, c.Title, e.Status, e.ProgressPercentage,
               (SELECT COUNT(DISTINCT a.LessonID) FROM ActivityLog a
                JOIN Lesson l ON a.LessonID = l.LessonID JOIN Section s ON l.SectionID = s.SectionID
-               WHERE a.StudentID = ? AND a.ActivityType = 'LessonView' AND s.CourseID = c.CourseID) AS LessonsViewed,
+               WHERE a.StudentID = ? AND a.ActivityType = 'LessonView' AND s.CourseID = c.CourseID AND l.HiddenBy IS NULL) AS LessonsViewed,
               (SELECT COUNT(*) FROM LessonProgress lp
                JOIN Lesson l ON lp.LessonID = l.LessonID JOIN Section s ON l.SectionID = s.SectionID
-               WHERE lp.StudentID = ? AND lp.Completed = TRUE AND s.CourseID = c.CourseID) AS LessonsCompleted,
-              (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = c.CourseID) AS TotalLessons
+               WHERE lp.StudentID = ? AND lp.Completed = TRUE AND s.CourseID = c.CourseID AND l.HiddenBy IS NULL) AS LessonsCompleted,
+              (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
+               WHERE s.CourseID = c.CourseID AND l.HiddenBy IS NULL) AS TotalLessons
        FROM Enrollment e
        JOIN Course c ON e.CourseID = c.CourseID
        WHERE e.StudentID = ?
@@ -108,11 +110,11 @@ export async function getStudentCertificates(req, res, next) {
 export async function getStudentActivity(req, res, next) {
     try {
         const [activities] = await pool.query(
-            `SELECT a.LogID AS ActivityLogID, a.ActivityType, a.ActivityDate, a.CourseID, a.LessonID,
+            `SELECT a.LogID AS ActivityLogID, a.ActivityType, a.ActivityDate, a.CourseID, l.LessonID,
               c.Title AS CourseTitle, l.Title AS LessonTitle
        FROM ActivityLog a
        LEFT JOIN Course c ON a.CourseID = c.CourseID
-       LEFT JOIN Lesson l ON a.LessonID = l.LessonID
+       LEFT JOIN Lesson l ON a.LessonID = l.LessonID AND l.HiddenBy IS NULL
        WHERE a.StudentID = ?
        ORDER BY a.ActivityDate DESC, a.LogID DESC
        LIMIT 100`,

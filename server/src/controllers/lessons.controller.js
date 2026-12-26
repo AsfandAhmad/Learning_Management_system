@@ -1,17 +1,24 @@
 import path from "path";
 import { pool } from "../config/db.js";
-import { canAccessContent, isEnrolled, ownsCourse } from "../utils/access.js";
+import { canAccessContent, canManageContent, isEnrolled } from "../utils/access.js";
 import {
   getProgressPercentage,
   lockEnrollment,
   recalculateProgress,
   recordLessonViews
 } from "../utils/courseProgress.js";
-import { LESSON_COLUMNS, loadCourseLessons, parseDocuments, presentLessons } from "../utils/curriculum.js";
+import {
+  LESSON_COLUMNS,
+  loadCourseLessons,
+  parseDocuments,
+  presentDocuments,
+  presentLessons
+} from "../utils/curriculum.js";
 import { deleteFile } from "../utils/fileUpload.js";
 import { deleteDocumentFile, deleteLessonFiles, deleteLessonVideoFile } from "../utils/lessonFiles.js";
 import { withTransaction } from "../utils/transaction.js";
 import { badRequest, parseInteger, parseText, parseUrl, readField } from "../utils/validate.js";
+import { parseYouTubeUrl } from "../utils/youtube.js";
 
 const CONTENT_TYPES = {
   pdf: "PDF",
@@ -87,19 +94,26 @@ const allowWhen = (check, message) => async (req, res, next) => {
 };
 
 export const requireContentAccess = allowWhen(canAccessContent, "Enroll in this course to view its lessons");
-export const requireLessonOwner = allowWhen((user, courseId) => ownsCourse(user.teacherId, courseId), "You do not own this course");
 export const requireEnrollment = allowWhen((user, courseId) => isEnrolled(user.studentId, courseId), "Not enrolled in this course");
-export const requireOwnerOrAdmin = allowWhen(
-  async (user, courseId) => !!user.adminId || ownsCourse(user.teacherId, courseId),
-  "You do not own this course"
-);
+export const requireOwnerOrAdmin = allowWhen(canManageContent, "You do not own this course");
+
+// To everyone else a hidden lesson looks like a missing one.
+export async function requireVisibleLesson(req, res, next) {
+  try {
+    if (!req.lesson.HiddenBy || (await canManageContent(req.user, req.lesson.CourseID))) return next();
+    res.status(404).json({ message: "Lesson not found" });
+  } catch (e) {
+    next(e);
+  }
+}
 
 // ==================== LESSONS ====================
 
 export async function getLessons(req, res, next) {
   try {
     const { CourseID, SectionID } = req.lessonParent;
-    res.json(await loadCourseLessons(CourseID, { sectionId: SectionID, studentId: req.user.studentId }));
+    const includeHidden = await canManageContent(req.user, CourseID);
+    res.json(await loadCourseLessons(CourseID, { sectionId: SectionID, studentId: req.user.studentId, includeHidden }));
   } catch (e) {
     next(e);
   }
@@ -127,8 +141,9 @@ export async function getLessonById(req, res, next) {
 
 // Returns only the columns present in the body, so updates leave everything else untouched.
 const readLessonFields = (body) => {
-  const contentURL = parseUrl(readField(body, "ContentURL"), "Content URL");
-  const videoURL = parseUrl(readField(body, "VideoURL"), "Video URL");
+  const youTubeURL = parseYouTubeUrl(readField(body, "YouTubeURL"));
+  const contentURL = youTubeURL || parseUrl(readField(body, "ContentURL"), "Content URL");
+  const videoURL = youTubeURL || parseUrl(readField(body, "VideoURL"), "Video URL");
   const contentType = readField(body, "ContentType");
   const lessonType = readField(body, "LessonType");
   const notes = readField(body, "Notes");
@@ -144,6 +159,7 @@ const readLessonFields = (body) => {
     LessonType: lessonType === undefined ? undefined : lookup(LESSON_TYPES, lessonType) || "Mixed",
     PositionOrder: parseInteger(readField(body, "PositionOrder"), "Position", { min: 1 }) || undefined
   };
+  if (youTubeURL) fields.ContentType = "Video";
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 };
 
@@ -169,7 +185,8 @@ export async function createLesson(req, res, next) {
           LessonType: "Mixed",
           ...fields,
           Title: title,
-          SectionID
+          SectionID,
+          AddedByAdminID: req.user.adminId ?? null
         }
       ]);
       await recalculateProgress(connection, CourseID);
@@ -202,6 +219,40 @@ export async function updateLesson(req, res, next) {
       if (url && !inUse.includes(url)) deleteLessonVideoFile(lesson, url);
     });
     res.json({ ok: true, message: "Lesson updated successfully" });
+  } catch (e) {
+    next(e);
+  }
+}
+
+export async function setLessonVisibility(req, res, next) {
+  try {
+    const { LessonID, CourseID } = req.lesson;
+    const hidden = req.body?.hidden;
+    if (typeof hidden !== "boolean") throw badRequest("hidden must be true or false");
+    const role = req.user.adminId ? "Admin" : "Teacher";
+
+    const hiddenBy = await withTransaction(async (connection) => {
+      const [rows] = await connection.query("SELECT HiddenBy FROM Lesson WHERE LessonID = ? FOR UPDATE", [LessonID]);
+      if (!rows.length) throw Object.assign(new Error("Lesson not found"), { status: 404 });
+      const current = rows[0].HiddenBy;
+      if (!hidden && current === "Admin" && role !== "Admin") {
+        throw Object.assign(new Error("An admin hid this lesson, so only an admin can show it again"), { status: 403 });
+      }
+
+      // A teacher hiding a lesson again must not lift the admin's lock.
+      const next = hidden ? (current === "Admin" ? current : role) : null;
+      if (next === current) return current;
+      await connection.query("UPDATE Lesson SET HiddenBy = ? WHERE LessonID = ?", [next, LessonID]);
+      await recalculateProgress(connection, CourseID);
+      return next;
+    });
+
+    res.json({
+      ok: true,
+      LessonID,
+      HiddenBy: hiddenBy,
+      message: hidden ? "Lesson hidden from students" : "Lesson is visible to students"
+    });
   } catch (e) {
     next(e);
   }
@@ -391,7 +442,7 @@ const changeDocuments = (lessonId, change) =>
   });
 
 export function getLessonDocuments(req, res) {
-  res.json(parseDocuments(req.lesson.ResourceFiles));
+  res.json(presentDocuments(req.lesson.ResourceFiles));
 }
 
 export async function uploadLessonDocument(req, res, next) {
@@ -403,15 +454,52 @@ export async function uploadLessonDocument(req, res, next) {
       fileName: req.file.originalname,
       fileURL: `/uploads/documents/${CourseID}/${req.file.filename}`
     };
-    await changeDocuments(LessonID, (documents) => [...documents, document]);
+    const uploadedAt = new Date().toISOString();
+    const stored = { ...document, uploadedAt, addedByAdminID: req.user.adminId };
+    await changeDocuments(LessonID, (documents) => [...documents, stored]);
     res.status(201).json({
       message: "Document uploaded successfully",
       ...document,
       fileSize: req.file.size,
-      uploadedAt: new Date().toISOString()
+      uploadedAt
     });
   } catch (e) {
     deleteFile(req.file?.path);
+    next(e);
+  }
+}
+
+const findDocument = (documents, docId) => {
+  const document = documents.find((item) => item.docId === docId);
+  if (!document) throw Object.assign(new Error("Document not found"), { status: 404 });
+  return document;
+};
+
+// Slashes, control characters and text-direction marks would make the shown name misleading.
+const UNSAFE_NAME = /[\\/\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
+
+const withExtensionOf = (name, { fileName, fileURL }) => {
+  const extension = path.posix.extname(fileName) || path.posix.extname(fileURL);
+  const typed = extension && name.toLowerCase().endsWith(extension.toLowerCase());
+  const base = (typed ? name.slice(0, -extension.length) : name).trim();
+  if (!base) throw badRequest("File name is required");
+  return base + extension;
+};
+
+export async function renameDocument(req, res, next) {
+  try {
+    const name = parseText(readField(req.body, "FileName") ?? null, "File name", { max: 200, required: true });
+    if (UNSAFE_NAME.test(name)) throw badRequest("File name contains characters that are not allowed");
+
+    let renamed;
+    await changeDocuments(req.lesson.LessonID, (documents) => {
+      const document = findDocument(documents, req.params.docId);
+      renamed = { ...document, fileName: withExtensionOf(name, document) };
+      return documents.map((item) => (item === document ? renamed : item));
+    });
+    const { docId, fileName, fileURL } = renamed;
+    res.json({ ok: true, docId, fileName, fileURL, message: "Document renamed successfully" });
+  } catch (e) {
     next(e);
   }
 }
@@ -421,8 +509,7 @@ export async function deleteDocument(req, res, next) {
     const { lesson } = req;
     let removed;
     await changeDocuments(lesson.LessonID, (documents) => {
-      removed = documents.find((document) => document.docId === req.params.docId);
-      if (!removed) throw Object.assign(new Error("Document not found"), { status: 404 });
+      removed = findDocument(documents, req.params.docId);
       return documents.filter((document) => document !== removed);
     });
     deleteDocumentFile(lesson, removed.fileURL);

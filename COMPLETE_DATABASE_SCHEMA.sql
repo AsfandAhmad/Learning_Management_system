@@ -138,8 +138,11 @@ CREATE TABLE IF NOT EXISTS Lesson (
     LessonType ENUM('Video','Reading','Mixed','Interactive','Text','Assignment','Lecture','Practical','Quiz','Project') DEFAULT 'Mixed',
     PositionOrder INT,
     CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    HiddenBy ENUM('Admin','Teacher') NULL,
+    AddedByAdminID INT NULL,
     
     FOREIGN KEY (SectionID) REFERENCES Section(SectionID) ON DELETE CASCADE,
+    CONSTRAINT fk_lesson_added_by_admin FOREIGN KEY (AddedByAdminID) REFERENCES Admin(AdminID) ON DELETE SET NULL,
     INDEX idx_section_id (SectionID),
     INDEX idx_position (PositionOrder),
     INDEX idx_created_at (CreatedAt)
@@ -457,7 +460,7 @@ FROM Student s
 JOIN Enrollment e ON s.StudentID = e.StudentID
 JOIN Course c ON e.CourseID = c.CourseID
 JOIN Section sec ON c.CourseID = sec.CourseID
-JOIN Lesson l ON sec.SectionID = l.SectionID
+JOIN Lesson l ON sec.SectionID = l.SectionID AND l.HiddenBy IS NULL
 LEFT JOIN LessonProgress lp ON l.LessonID = lp.LessonID AND s.StudentID = lp.StudentID
 GROUP BY s.StudentID, s.FullName, c.CourseID, c.Title;
 

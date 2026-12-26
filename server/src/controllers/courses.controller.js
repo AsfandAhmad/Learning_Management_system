@@ -1,15 +1,28 @@
 import path from "path";
 import { pool } from "../config/db.js";
-import { canAccessContent, ownsCourse } from "../utils/access.js";
+import { canAccessContent, canManageContent, isEnrolled, ownsCourse } from "../utils/access.js";
 import { loadSections, parseJsonList } from "../utils/curriculum.js";
 import { deleteFile, removeUploadFolder, resolveUpload, uploadsDir } from "../utils/fileUpload.js";
 import { withTransaction } from "../utils/transaction.js";
-import { badRequest, parseChoice, parseInteger, parseText, parseUrl, readField } from "../utils/validate.js";
+import {
+  badRequest,
+  likePattern,
+  parseChoice,
+  parseInteger,
+  parseText,
+  parseUrl,
+  queryText,
+  readField
+} from "../utils/validate.js";
 
 const LEVELS = ["Beginner", "Intermediate", "Advanced"];
 const TEACHER_STATUSES = ["Draft", "Published"];
 
-const LESSON_COUNT = `(SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = c.CourseID) AS LessonCount`;
+const countLessons = (condition = "TRUE") =>
+  `(SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
+    WHERE s.CourseID = c.CourseID AND ${condition}) AS LessonCount`;
+const LESSON_COUNT = countLessons("l.HiddenBy IS NULL");
+const LESSON_COUNT_WITH_HIDDEN = countLessons();
 const SECTION_COUNT = `(SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount`;
 const STUDENT_COUNT = `(SELECT COUNT(*) FROM Enrollment WHERE CourseID = c.CourseID) AS StudentCount`;
 
@@ -33,19 +46,20 @@ export async function loadVisibleCourse(req, res, next) {
   }
 }
 
-export async function requireCourseOwner(req, res, next) {
+const requireCourse = (isAllowed) => async (req, res, next) => {
   try {
     const { courseId } = req.params;
-    if (await ownsCourse(req.user.teacherId, courseId)) return next();
     const [rows] = await pool.query("SELECT 1 FROM Course WHERE CourseID = ?", [courseId]);
     if (!rows.length) return res.status(404).json({ message: "Course not found" });
+    if (await isAllowed(req.user, courseId)) return next();
     res.status(403).json({ message: "You do not own this course" });
   } catch (e) {
     next(e);
   }
-}
+};
 
-const queryText = (value) => (typeof value === "string" ? value.trim() : "");
+export const requireCourseOwner = requireCourse((user, courseId) => ownsCourse(user.teacherId, courseId));
+export const requireCourseEditor = requireCourse(canManageContent);
 
 export async function listCourses(req, res, next) {
   try {
@@ -57,7 +71,7 @@ export async function listCourses(req, res, next) {
     const conditions = ["c.Status = 'Published'"];
     const filters = [];
     if (search) {
-      const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+      const pattern = likePattern(search);
       conditions.push("(c.Title LIKE ? OR c.Description LIKE ? OR t.FullName LIKE ?)");
       filters.push(pattern, pattern, pattern);
     }
@@ -102,12 +116,13 @@ export async function getCourseById(req, res, next) {
   try {
     const { courseId } = req.params;
     const { studentId, teacherId } = req.user || {};
-    const fullAccess = await canAccessContent(req.user, courseId);
+    const includeHidden = await canManageContent(req.user, courseId);
+    const fullAccess = includeHidden || (await isEnrolled(studentId, courseId));
 
     const [[rows], sections, prerequisites, outcomes, resources] = await Promise.all([
       pool.query(
         `SELECT c.*, t.FullName AS TeacherName, t.Email AS TeacherEmail, t.Qualification, t.Bio AS TeacherBio,
-                ${STUDENT_COUNT}, ${LESSON_COUNT},
+                ${STUDENT_COUNT}, ${includeHidden ? LESSON_COUNT_WITH_HIDDEN : LESSON_COUNT},
                 (e.EnrollmentID IS NOT NULL) AS IsEnrolled,
                 e.EnrollmentID, e.ProgressPercentage, e.Status AS EnrollmentStatus
          FROM Course c
@@ -116,7 +131,7 @@ export async function getCourseById(req, res, next) {
          WHERE c.CourseID = ?`,
         [studentId ?? null, courseId]
       ),
-      loadSections(courseId, { fullAccess, studentId }),
+      loadSections(courseId, { fullAccess, includeHidden, studentId }),
       queryOptionalTable(
         `SELECT c.CourseID, c.Title, c.ThumbnailURL
          FROM CoursePrerequisite cp JOIN Course c ON cp.PrerequisiteCourseID = c.CourseID
@@ -208,10 +223,11 @@ export async function updateCourse(req, res, next) {
 
     if (status === "Published") {
       const [lessons] = await pool.query(
-        "SELECT 1 FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID WHERE s.CourseID = ? LIMIT 1",
+        `SELECT 1 FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
+         WHERE s.CourseID = ? AND l.HiddenBy IS NULL LIMIT 1`,
         [courseId]
       );
-      if (!lessons.length) throw badRequest("Add at least one lesson before publishing this course");
+      if (!lessons.length) throw badRequest("Add at least one visible lesson before publishing this course");
     }
 
     await pool.query("UPDATE Course SET ? WHERE CourseID = ?", [fields, courseId]);
@@ -312,7 +328,7 @@ export async function getTeacherCourses(req, res, next) {
   try {
     const [courses] = await pool.query(
       `SELECT c.CourseID, c.Title, c.Description, c.Category, c.Level, c.Status, c.ThumbnailURL, c.CreatedAt,
-              ${STUDENT_COUNT}, ${SECTION_COUNT}, ${LESSON_COUNT}
+              ${STUDENT_COUNT}, ${SECTION_COUNT}, ${LESSON_COUNT_WITH_HIDDEN}
        FROM Course c
        WHERE c.TeacherID = ?
        ORDER BY c.CreatedAt DESC, c.CourseID DESC`,

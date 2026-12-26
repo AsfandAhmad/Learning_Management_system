@@ -7,6 +7,7 @@ import {
     uploadDocument,
     deleteDocument,
     getTeacherCourses,
+    getTeacherMedia,
     getTeacherStats,
     getTeacherEnrollments,
     uploadCV,
@@ -41,8 +42,9 @@ router.get("/documents", getTeacherDocuments);
 router.post("/documents", uploadDocument);
 router.delete("/documents/:docId", deleteDocument);
 
-// Courses, statistics and enrollments
+// Courses, media, statistics and enrollments
 router.get("/courses", getTeacherCourses);
+router.get("/media", getTeacherMedia);
 router.get("/stats", getTeacherStats);
 router.get("/enrollments", getTeacherEnrollments);
 

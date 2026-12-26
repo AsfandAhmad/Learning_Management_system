@@ -1,5 +1,5 @@
 import { pool } from "../config/db.js";
-import { canAccessContent, isEnrolled } from "../utils/access.js";
+import { canManageContent, isEnrolled } from "../utils/access.js";
 import {
   getProgressPercentage,
   lockEnrollment,
@@ -28,8 +28,10 @@ export async function requireSectionInCourse(req, res, next) {
 
 const loadVisibleSections = async (req) => {
   const { courseId } = req.params;
-  const fullAccess = await canAccessContent(req.user, courseId);
-  return loadSections(courseId, { fullAccess, studentId: req.user?.studentId });
+  const studentId = req.user?.studentId;
+  const includeHidden = await canManageContent(req.user, courseId);
+  const fullAccess = includeHidden || (await isEnrolled(studentId, courseId));
+  return loadSections(courseId, { fullAccess, includeHidden, studentId });
 };
 
 export async function getSections(req, res, next) {
@@ -52,7 +54,8 @@ export async function getSectionById(req, res, next) {
 export async function getCourseCurriculum(req, res, next) {
   try {
     const { CourseID, Title, Description } = req.course;
-    const sections = (await loadSections(CourseID, { fullAccess: false })).map((section) => ({
+    const includeHidden = await canManageContent(req.user, CourseID);
+    const sections = (await loadSections(CourseID, { fullAccess: false, includeHidden })).map((section) => ({
       SectionID: section.SectionID,
       Title: section.Title,
       PositionOrder: section.PositionOrder,
@@ -189,7 +192,9 @@ export async function markSectionComplete(req, res, next) {
 
     const progress = await withTransaction(async (connection) => {
       await lockEnrollment(connection, studentId, courseId);
-      const [lessons] = await connection.query("SELECT LessonID FROM Lesson WHERE SectionID = ?", [sectionId]);
+      const [lessons] = await connection.query("SELECT LessonID FROM Lesson WHERE SectionID = ? AND HiddenBy IS NULL", [
+        sectionId
+      ]);
       if (lessons.length) {
         await connection.query(
           `INSERT INTO LessonProgress (StudentID, LessonID, Completed, CompletedAt) VALUES ?

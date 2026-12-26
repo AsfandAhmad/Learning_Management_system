@@ -1,29 +1,36 @@
-// Recalculates Enrollment progress from LessonProgress, for one student or for everyone in the course.
+// Recalculates Enrollment progress from LessonProgress, ignoring hidden lessons, for one student or for everyone in the course.
+//
 // A completed enrollment stays completed when lessons are added later. Only a student un-completing
 // a lesson (reopen) returns it to Active, and never once a certificate has been issued.
+//
+// Hiding lessons can also bring a student to 100%. That completion has no CompletionDate, which marks it as
+// provisional: it ends as soon as the student is below 100% again, for example when the lesson is shown.
 export async function recalculateProgress(connection, courseId, { studentId = null, reopen = false } = {}) {
+  // CompletionDate comes before Status because it depends on the old Status.
   await connection.query(
     `UPDATE Enrollment e
-     JOIN (SELECT COUNT(*) AS Total
+     JOIN (SELECT COUNT(CASE WHEN l.HiddenBy IS NULL THEN 1 END) AS Total, COUNT(l.HiddenBy) AS Hidden
            FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
            WHERE s.CourseID = ?) t
      LEFT JOIN (SELECT lp.StudentID, COUNT(*) AS Done
                 FROM LessonProgress lp
                 JOIN Lesson l ON lp.LessonID = l.LessonID
                 JOIN Section s ON l.SectionID = s.SectionID
-                WHERE s.CourseID = ? AND lp.Completed = TRUE
+                WHERE s.CourseID = ? AND l.HiddenBy IS NULL AND lp.Completed = TRUE
                 GROUP BY lp.StudentID) d ON d.StudentID = e.StudentID
      SET e.ProgressPercentage = IF(t.Total = 0, 0, FLOOR(COALESCE(d.Done, 0) * 100 / t.Total)),
+         e.CompletionDate = CASE
+           WHEN t.Total > 0 AND COALESCE(d.Done, 0) >= t.Total THEN
+             IF(t.Hidden = 0 OR (? AND NOT e.Status <=> 'Completed'), COALESCE(e.CompletionDate, CURDATE()), e.CompletionDate)
+           WHEN ? AND NOT COALESCE(e.CertificateIssued, FALSE) THEN NULL
+           ELSE e.CompletionDate END,
          e.Status = CASE
            WHEN t.Total > 0 AND COALESCE(d.Done, 0) >= t.Total THEN 'Completed'
-           WHEN ? AND e.Status = 'Completed' AND NOT COALESCE(e.CertificateIssued, FALSE) THEN 'Active'
-           ELSE e.Status END,
-         e.CompletionDate = CASE
-           WHEN t.Total > 0 AND COALESCE(d.Done, 0) >= t.Total THEN COALESCE(e.CompletionDate, CURDATE())
-           WHEN ? AND NOT COALESCE(e.CertificateIssued, FALSE) THEN NULL
-           ELSE e.CompletionDate END
+           WHEN e.Status = 'Completed' AND (? OR e.CompletionDate IS NULL)
+             AND NOT COALESCE(e.CertificateIssued, FALSE) THEN 'Active'
+           ELSE e.Status END
      WHERE e.CourseID = ? AND (? IS NULL OR e.StudentID = ?)`,
-    [courseId, courseId, reopen, reopen, courseId, studentId, studentId]
+    [courseId, courseId, studentId !== null, reopen, reopen, courseId, studentId, studentId]
   );
 }
 

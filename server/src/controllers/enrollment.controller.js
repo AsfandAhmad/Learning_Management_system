@@ -30,7 +30,7 @@ export async function getStudentEnrollments(req, res, next) {
                     t.FullName AS TeacherName,
                     (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS SectionCount,
                     (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
-                     WHERE s.CourseID = c.CourseID) AS LessonCount
+                     WHERE s.CourseID = c.CourseID AND l.HiddenBy IS NULL) AS LessonCount
              FROM Enrollment e
              JOIN Course c ON e.CourseID = c.CourseID
              JOIN Teacher t ON c.TeacherID = t.TeacherID
@@ -121,7 +121,13 @@ export async function updateEnrollment(req, res, next) {
         if (fields.ProgressPercentage > 100) throw httpError(400, "ProgressPercentage must be at most 100");
         if (!Object.keys(fields).length) throw httpError(400, "No fields to update");
 
-        await pool.query("UPDATE Enrollment SET ? WHERE EnrollmentID = ?", [fields, enrollment.EnrollmentID]);
+        // A completion without a date counts as provisional (see recalculateProgress), which this one is not.
+        const dateCompletion =
+            fields.Status === "Completed" ? ", CompletionDate = COALESCE(CompletionDate, CURDATE())" : "";
+        await pool.query(`UPDATE Enrollment SET ? ${dateCompletion} WHERE EnrollmentID = ?`, [
+            fields,
+            enrollment.EnrollmentID
+        ]);
         res.json({ ok: true, message: "Enrollment updated successfully" });
     } catch (e) { next(e); }
 }
@@ -143,7 +149,9 @@ export async function issueCertificate(req, res, next) {
                 [enrollment.EnrollmentID, enrollment.StudentID, enrollment.CourseID]
             );
             await connection.query(
-                "UPDATE Enrollment SET CertificateIssued = TRUE WHERE EnrollmentID = ?",
+                `UPDATE Enrollment
+                 SET CertificateIssued = TRUE, CompletionDate = COALESCE(CompletionDate, CURDATE())
+                 WHERE EnrollmentID = ?`,
                 [enrollment.EnrollmentID]
             );
             return result.insertId;
@@ -198,7 +206,7 @@ export async function getStudentProgress(req, res, next) {
             `SELECT e.*, c.Title,
                     (SELECT COUNT(*) FROM Section WHERE CourseID = c.CourseID) AS TotalSections,
                     (SELECT COUNT(*) FROM Lesson l JOIN Section s ON l.SectionID = s.SectionID
-                     WHERE s.CourseID = c.CourseID) AS TotalLessons
+                     WHERE s.CourseID = c.CourseID AND l.HiddenBy IS NULL) AS TotalLessons
              FROM Enrollment e
              JOIN Course c ON e.CourseID = c.CourseID
              WHERE e.EnrollmentID = ? AND e.StudentID = ?`,

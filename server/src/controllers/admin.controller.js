@@ -1,5 +1,6 @@
 import { pool } from "../config/db.js";
 import { httpError } from "../utils/accounts.js";
+import { listContent } from "../utils/contentLibrary.js";
 import { adminCvUrl, findCv, sendCv, withCvLinks } from "../utils/teacherCv.js";
 import { parseText } from "../utils/validate.js";
 
@@ -255,6 +256,15 @@ export async function getAllCourses(req, res, next) {
       status ? [status] : []
     );
     res.json({ courses, count: courses.length });
+  } catch (e) { next(e); }
+}
+
+// ===== CONTENT =====
+
+// Get every lesson and document on the site
+export async function getContent(req, res, next) {
+  try {
+    res.json(await listContent(req.query));
   } catch (e) { next(e); }
 }
 

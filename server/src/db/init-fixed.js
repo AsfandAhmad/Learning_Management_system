@@ -162,7 +162,10 @@ async function initializeDatabase() {
                 LessonType ENUM('Video','Reading','Mixed','Interactive') DEFAULT 'Mixed',
                 PositionOrder INT,
                 CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                HiddenBy ENUM('Admin','Teacher') NULL,
+                AddedByAdminID INT NULL,
                 FOREIGN KEY (SectionID) REFERENCES Section(SectionID) ON DELETE CASCADE,
+                CONSTRAINT fk_lesson_added_by_admin FOREIGN KEY (AddedByAdminID) REFERENCES Admin(AdminID) ON DELETE SET NULL,
                 INDEX idx_section_id (SectionID),
                 INDEX idx_position (PositionOrder),
                 INDEX idx_created_at (CreatedAt)

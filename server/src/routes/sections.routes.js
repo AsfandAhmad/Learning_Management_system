@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { loadVisibleCourse, requireCourseOwner } from "../controllers/courses.controller.js";
+import { loadVisibleCourse, requireCourseEditor, requireCourseOwner } from "../controllers/courses.controller.js";
 import {
   createSection,
   deleteSection,
@@ -11,7 +11,7 @@ import {
   requireSectionInCourse,
   updateSection
 } from "../controllers/sections.controller.js";
-import { isAuth, isInstructor, isStudent, optionalAuth } from "../middleware/auth.js";
+import { isAuth, isContentEditor, isInstructor, isStudent, optionalAuth } from "../middleware/auth.js";
 import { numericParam, requireNumericParams } from "../utils/validate.js";
 
 const router = Router({ mergeParams: true });
@@ -19,7 +19,7 @@ router.use(requireNumericParams("courseId"));
 router.param("sectionId", numericParam);
 
 router.get("/", optionalAuth, loadVisibleCourse, getSections);
-router.post("/", isAuth, isInstructor, requireCourseOwner, createSection);
+router.post("/", isAuth, isContentEditor, requireCourseEditor, createSection);
 
 // Fixed paths come before /:sectionId
 router.get("/curriculum", optionalAuth, loadVisibleCourse, getCourseCurriculum);

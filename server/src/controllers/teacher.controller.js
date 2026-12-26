@@ -1,4 +1,5 @@
 import { pool } from "../config/db.js";
+import { listContent } from "../utils/contentLibrary.js";
 import { deleteFile } from "../utils/fileUpload.js";
 import {
     changePassword,
@@ -204,6 +205,13 @@ export async function getTeacherCourses(req, res, next) {
             [teacherId]
         );
         res.json(courses);
+    } catch (e) { next(e); }
+}
+
+// GET the videos, links and documents of the teacher's own courses
+export async function getTeacherMedia(req, res, next) {
+    try {
+        res.json(await listContent(req.query, { teacherId: req.user.teacherId }));
     } catch (e) { next(e); }
 }
 
