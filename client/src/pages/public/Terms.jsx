@@ -1,4 +1,6 @@
 import TextPage, { DraftNotice } from '../../components/public/TextPage';
+import { TEXT_TOUR } from '../../components/public/textTour';
+import useTour from '../../components/tour/useTour';
 
 const SECTIONS = [
   {
@@ -12,6 +14,7 @@ const SECTIONS = [
     title: 'Courses',
     items: [
       'Instructors write and publish their own courses. A course is visible to the public once it is published.',
+      'Administrators can add, change, hide or delete content in any course.',
       'Students can leave a course. Instructors cannot delete a course while students are enrolled in it.',
     ],
   },
@@ -32,6 +35,8 @@ const SECTIONS = [
 ];
 
 export default function Terms() {
+  useTour('terms', TEXT_TOUR);
+
   return (
     <TextPage
       title="Terms of use"

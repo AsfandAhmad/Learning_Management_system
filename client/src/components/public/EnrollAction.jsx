@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { getErrorMessage } from '../../api/http';
 import { enrollmentsAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
@@ -31,17 +31,26 @@ export default function EnrollAction({ course }) {
   if (!isAuthenticated) {
     return (
       <>
-        <Button to="/student/login" state={{ from: location }} fullWidth>
+        <Button to="/student/login" state={{ from: location }} size="lg" fullWidth>
           Log in to enroll
         </Button>
-        <p className="mt-3 text-sm text-text-muted">New here? You can create a student account from the login page.</p>
+        <p className="mt-4 text-center text-sm text-text-muted">
+          New here?{' '}
+          <Link
+            to="/student/register"
+            state={{ from: location }}
+            className="font-semibold text-link underline hover:no-underline"
+          >
+            Create a student account
+          </Link>
+        </p>
       </>
     );
   }
 
   if (course.IsInstructor) {
     return (
-      <Button to={`/teacher/courses/${course.CourseID}`} icon="edit" fullWidth>
+      <Button to={`/teacher/courses/${course.CourseID}`} icon="edit" size="lg" fullWidth>
         Manage course
       </Button>
     );
@@ -53,7 +62,7 @@ export default function EnrollAction({ course }) {
     return (
       <>
         <ProgressBar value={course.ProgressPercentage ?? 0} label="Your progress" />
-        <Button to={studentCoursePath} fullWidth className="mt-4">
+        <Button to={studentCoursePath} size="lg" fullWidth className="mt-4">
           Go to course
         </Button>
       </>
@@ -61,7 +70,7 @@ export default function EnrollAction({ course }) {
   }
 
   return (
-    <Button onClick={enroll} loading={enrolling} fullWidth>
+    <Button onClick={enroll} loading={enrolling} size="lg" fullWidth>
       Enroll in this course
     </Button>
   );

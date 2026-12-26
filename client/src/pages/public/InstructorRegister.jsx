@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { authAPI } from '../../api/services';
-import AuthLayout from '../../components/AuthLayout';
+import AccountPage from '../../components/public/AccountPage';
+import { REGISTER_TOUR } from '../../components/public/accountTour';
 import RegistrationForm from '../../components/public/RegistrationForm';
 import { validateInstructorRegistration } from '../../components/public/accountValidation';
 import useAccountForm from '../../components/public/useAccountForm';
@@ -8,6 +9,7 @@ import Button from '../../components/ui/Button';
 import Icon from '../../components/ui/Icon';
 import Input from '../../components/ui/Input';
 import Textarea from '../../components/ui/Textarea';
+import useTour from '../../components/tour/useTour';
 
 const INITIAL_VALUES = {
   fullName: '',
@@ -39,8 +41,8 @@ function ApplicationReceived({ email }) {
   }, []);
 
   return (
-    <AuthLayout title="Application received">
-      <div ref={message} tabIndex={-1} className="text-center focus:outline-none">
+    <AccountPage role="instructor" title="Application received">
+      <div ref={message} tabIndex={-1} className="focus:outline-none">
         <span className="mb-4 inline-flex rounded-full bg-success-light p-3 text-success">
           <Icon name="check-circle" className="h-8 w-8" />
         </span>
@@ -52,17 +54,18 @@ function ApplicationReceived({ email }) {
           application is still pending or was rejected.
         </p>
       </div>
-      <div className="mt-6 flex flex-col gap-3">
+      <div className="mt-6 flex flex-col gap-3 sm:flex-row">
         <Button to="/instructor/login">Go to instructor login</Button>
         <Button to="/courses" variant="outline">
           Browse courses
         </Button>
       </div>
-    </AuthLayout>
+    </AccountPage>
   );
 }
 
 export default function InstructorRegister() {
+  useTour('instructor-register', REGISTER_TOUR);
   const [submittedEmail, setSubmittedEmail] = useState('');
   const form = useAccountForm({
     initialValues: INITIAL_VALUES,
@@ -79,7 +82,7 @@ export default function InstructorRegister() {
   const { errors, handleChange, fieldProps } = form;
 
   return (
-    <AuthLayout title="Apply to teach" subtitle="An administrator reviews every application before you can log in">
+    <AccountPage role="instructor" title="Apply to teach" subtitle="An administrator reviews every application before you can log in">
       <RegistrationForm form={form} submitLabel="Send application" loginPath="/instructor/login">
         <Input
           label="Qualification"
@@ -103,6 +106,6 @@ export default function InstructorRegister() {
           onChange={handleChange}
         />
       </RegistrationForm>
-    </AuthLayout>
+    </AccountPage>
   );
 }

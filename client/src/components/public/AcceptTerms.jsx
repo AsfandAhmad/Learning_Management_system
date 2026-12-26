@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
 
-const LINK = 'font-medium text-primary underline';
+const LINK = 'font-medium text-link underline';
 
 /** The links open in a new tab so that a half-filled form is not lost. */
 export default function AcceptTerms({ checked, error, onChange }) {

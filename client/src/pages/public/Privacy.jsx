@@ -1,4 +1,6 @@
 import TextPage, { DraftNotice } from '../../components/public/TextPage';
+import { TEXT_TOUR } from '../../components/public/textTour';
+import useTour from '../../components/tour/useTour';
 
 const SECTIONS = [
   {
@@ -37,6 +39,8 @@ const SECTIONS = [
     title: 'Your browser and other services',
     items: [
       'A login token is kept in your browser’s local storage until you log out or it expires after seven days.',
+      'Your light or dark theme and the page tours you have seen are remembered in the same storage on this device.',
+      'The help chat answers from a list built into the page. Your questions are not sent or saved.',
       'The site’s font is loaded from Google Fonts, so your browser contacts Google when you open a page.',
       'A lesson may link to or embed a video hosted on another website, which has its own privacy terms.',
     ],
@@ -51,6 +55,8 @@ const SECTIONS = [
 ];
 
 export default function Privacy() {
+  useTour('privacy', TEXT_TOUR);
+
   return (
     <TextPage
       title="Privacy notice"

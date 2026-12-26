@@ -1,45 +1,35 @@
 import { getErrorMessage } from '../../api/http';
-import { coursesAPI } from '../../api/services';
-import useAsync from '../../hooks/useAsync';
 import Button from '../ui/Button';
 import EmptyState from '../ui/EmptyState';
 import ErrorState from '../ui/ErrorState';
-import Spinner from '../ui/Spinner';
-import CourseCard from './CourseCard';
+import CourseGrid, { CourseGridLoading } from './CourseGrid';
+import HomeSection from './HomeSection';
 
 const SHOWN = 3;
 
-function LatestCoursesList() {
-  const { data, loading, error, reload } = useAsync(async () => (await coursesAPI.getAllCourses()).data);
-
-  if (loading) return <Spinner centered />;
-  if (error) return <ErrorState message={getErrorMessage(error)} onRetry={reload} />;
-  if (!data.length) {
+function LatestCoursesList({ courses, loading, error, onRetry }) {
+  if (loading) return <CourseGridLoading />;
+  if (error) return <ErrorState message={getErrorMessage(error)} onRetry={onRetry} />;
+  if (!courses.length) {
     return <EmptyState icon="book" title="No courses yet" description="Published courses will appear here." />;
   }
 
   // The API returns the newest courses first.
-  return (
-    <ul className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-      {data.slice(0, SHOWN).map((course) => (
-        <li key={course.CourseID}>
-          <CourseCard course={course} headingLevel="h3" />
-        </li>
-      ))}
-    </ul>
-  );
+  return <CourseGrid courses={courses.slice(0, SHOWN)} headingLevel="h3" />;
 }
 
-export default function LatestCourses() {
+export default function LatestCourses(props) {
   return (
-    <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6">
-      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-2xl font-extrabold text-text-dark sm:text-3xl">Latest courses</h2>
-        <Button to="/courses" variant="outline" size="sm">
+    <HomeSection
+      title="Latest courses"
+      data-tour="home-latest"
+      action={
+        <Button to="/courses" variant="outline">
           View all courses
         </Button>
-      </div>
-      <LatestCoursesList />
-    </section>
+      }
+    >
+      <LatestCoursesList {...props} />
+    </HomeSection>
   );
 }

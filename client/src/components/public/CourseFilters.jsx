@@ -12,7 +12,11 @@ export default function CourseFilters({ filters, categories, onChange }) {
   });
 
   return (
-    <div role="search" className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div
+      role="search"
+      data-tour="catalog-filters"
+      className="glass mb-6 grid gap-4 rounded-xl p-4 sm:grid-cols-2 sm:p-6 lg:grid-cols-4"
+    >
       <div className="sm:col-span-2">
         <Input label="Search" type="search" placeholder="Title, description or instructor" {...fieldProps('search')} />
       </div>
