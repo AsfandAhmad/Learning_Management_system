@@ -24,7 +24,7 @@ function PdfPreview({ blob, title }) {
     return () => URL.revokeObjectURL(objectUrl);
   }, [blob]);
 
-  return url && <iframe src={url} title={title} className="h-[60vh] w-full rounded-lg border border-border" />;
+  return url && <iframe src={url} title={title} className="h-[55vh] w-full rounded-lg border border-border" />;
 }
 
 /** The CV needs the login token, so it is fetched as a blob instead of being linked to. */
@@ -38,7 +38,6 @@ export default function CvModal({ teacher, fileName, onClose }) {
     <Modal
       isOpen
       onClose={onClose}
-      size="xl"
       title={`CV: ${teacher.FullName}`}
       footer={
         <>

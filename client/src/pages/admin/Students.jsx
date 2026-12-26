@@ -6,6 +6,7 @@ import PersonCell from '../../components/admin/PersonCell';
 import StatusBadge from '../../components/admin/StatusBadge';
 import StudentDetailsModal from '../../components/admin/StudentDetailsModal';
 import { formatDate } from '../../utils/format';
+import useTour from '../../components/tour/useTour';
 import Button from '../../components/ui/Button';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import ErrorState from '../../components/ui/ErrorState';
@@ -17,6 +18,24 @@ import useAsync from '../../hooks/useAsync';
 const STATUSES = ['Active', 'Blocked'];
 const SEARCH_FIELDS = ['FullName', 'Email'];
 
+const TOUR = [
+  {
+    target: '[data-tour="search"]',
+    title: 'Find a student',
+    text: 'Search by name or email.',
+  },
+  {
+    target: '[data-tour="status"]',
+    title: 'Pick a status',
+    text: 'See everyone, only active students, or only those who are blocked.',
+  },
+  {
+    target: '[data-tour="student-actions"]',
+    title: 'View or block',
+    text: 'View shows the courses and progress of a student. Block stops them from logging in and keeps their work.',
+  },
+];
+
 const columnsFor = ({ onView, onChangeStatus }) => [
   { label: 'Name', render: (student) => <PersonCell name={student.FullName} email={student.Email} /> },
   { label: 'Status', render: (student) => <StatusBadge status={student.Status} /> },
@@ -26,7 +45,7 @@ const columnsFor = ({ onView, onChangeStatus }) => [
     label: 'Actions',
     hideLabel: true,
     render: (student) => (
-      <div className="flex gap-2 md:justify-end">
+      <div data-tour="student-actions" className="flex gap-2 lg:justify-end">
         <Button size="sm" variant="outline" aria-label={`View ${student.FullName}`} onClick={() => onView(student)}>
           View
         </Button>
@@ -50,6 +69,7 @@ const columnsFor = ({ onView, onChangeStatus }) => [
 ];
 
 export default function Students() {
+  useTour('admin-students', TOUR);
   const toast = useToast();
   const { data, loading, error, reload } = useAsync(async () => (await adminAPI.getAllStudents()).data.students);
   const [viewed, setViewed] = useState(null);
@@ -85,6 +105,7 @@ export default function Students() {
           searchHint="Name or email"
           columns={columnsFor({ onView: setViewed, onChangeStatus: setChanging })}
           rowKey="StudentID"
+          emptyIcon="user"
           emptyText="Students will appear here once they register."
         />
       )}

@@ -8,6 +8,7 @@ import RejectTeacherModal from '../../components/admin/RejectTeacherModal';
 import StatusBadge from '../../components/admin/StatusBadge';
 import TeacherDetailsModal from '../../components/admin/TeacherDetailsModal';
 import { formatDate } from '../../utils/format';
+import useTour from '../../components/tour/useTour';
 import Button from '../../components/ui/Button';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import ErrorState from '../../components/ui/ErrorState';
@@ -18,6 +19,24 @@ import useAsync from '../../hooks/useAsync';
 
 const STATUSES = ['Pending', 'Approved', 'Rejected'];
 const SEARCH_FIELDS = ['FullName', 'Email', 'Qualification'];
+
+const TOUR = [
+  {
+    target: '[data-tour="status"]',
+    title: 'Pick a status',
+    text: 'Choose Pending to see the people who are waiting for your decision.',
+  },
+  {
+    target: '[data-tour="search"]',
+    title: 'Find a teacher',
+    text: 'Search by name, email or qualification.',
+  },
+  {
+    target: '[data-tour="review"]',
+    title: 'Review',
+    text: 'Read the application and CV, then approve or reject it. You can change your decision later.',
+  },
+];
 
 const columnsFor = (onReview) => [
   { label: 'Name', render: (teacher) => <PersonCell name={teacher.FullName} email={teacher.Email} /> },
@@ -34,6 +53,8 @@ const columnsFor = (onReview) => [
         size="sm"
         variant={teacher.Status === 'Pending' ? 'primary' : 'outline'}
         aria-label={`Review ${teacher.FullName}`}
+        data-tour="review"
+        className="w-full sm:w-auto"
         onClick={() => onReview(teacher)}
       >
         Review
@@ -43,6 +64,7 @@ const columnsFor = (onReview) => [
 ];
 
 export default function Teachers() {
+  useTour('admin-teachers', TOUR);
   const toast = useToast();
   const { data, loading, error, reload } = useAsync(async () => (await adminAPI.getAllTeachers()).data.teachers);
   // One dialog at a time: { type: 'details' | 'cv' | 'approve' | 'reject', teacher, fileName? }
@@ -89,6 +111,7 @@ export default function Teachers() {
           searchHint="Name, email or qualification"
           columns={columnsFor((selected) => setDialog({ type: 'details', teacher: selected }))}
           rowKey="TeacherID"
+          emptyIcon="users"
           emptyText="Instructor applications will appear here."
         />
       )}

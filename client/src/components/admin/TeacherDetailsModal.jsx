@@ -4,35 +4,40 @@ import useAsync from '../../hooks/useAsync';
 import { formatDate } from '../../utils/format';
 import Button from '../ui/Button';
 import ErrorState from '../ui/ErrorState';
+import Icon from '../ui/Icon';
 import Modal from '../ui/Modal';
 import Spinner from '../ui/Spinner';
 import DetailList from './DetailList';
+import PersonCell from './PersonCell';
 import StatusBadge from './StatusBadge';
 
 function TeacherDetails({ teacher, cv, onViewCv }) {
   return (
     <>
-      <div className="mb-4">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <PersonCell name={teacher.FullName} email={teacher.Email} />
         <StatusBadge status={teacher.Status} />
       </div>
       <DetailList
         items={[
-          ['Email', teacher.Email],
-          ['Applied', formatDate(teacher.CreatedAt)],
-          ['Qualification', teacher.Qualification || 'Not given'],
-          ['Bio', teacher.Bio || 'Not given'],
-          ['Approved', teacher.ApprovedAt && formatDate(teacher.ApprovedAt)],
-          ['Rejected', teacher.RejectedAt && formatDate(teacher.RejectedAt)],
-          ['Reason for rejection', teacher.RejectionReason],
+          { label: 'Applied', value: formatDate(teacher.CreatedAt) },
+          { label: 'Qualification', value: teacher.Qualification || 'Not given' },
+          { label: 'Approved', value: teacher.ApprovedAt && formatDate(teacher.ApprovedAt) },
+          { label: 'Rejected', value: teacher.RejectedAt && formatDate(teacher.RejectedAt) },
+          { label: 'Reason for rejection', value: teacher.RejectionReason, wide: true },
+          { label: 'Bio', value: teacher.Bio || 'Not given', wide: true },
         ]}
       />
-      <div className="mt-5 border-t border-border pt-5">
-        {cv ? (
-          <Button variant="outline" size="sm" icon="file" onClick={() => onViewCv(cv.FileName)}>
+      <div className="mt-6 flex flex-wrap items-center gap-4 rounded-lg border border-border bg-surface-raised p-4">
+        <Icon name="file" className="h-6 w-6 shrink-0 text-link" />
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-text-dark">CV</p>
+          <p className="break-words text-sm text-text-muted">{cv ? cv.FileName : 'No CV was uploaded.'}</p>
+        </div>
+        {cv && (
+          <Button variant="outline" size="sm" icon="eye" onClick={() => onViewCv(cv.FileName)}>
             View CV
           </Button>
-        ) : (
-          <p className="text-sm text-text-muted">No CV was uploaded.</p>
         )}
       </div>
     </>

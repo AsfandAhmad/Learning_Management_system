@@ -28,17 +28,18 @@ export default function RejectTeacherModal({ teacher, saving, onReject, onClose 
     <Modal
       isOpen
       onClose={close}
+      isDirty={reason.trim() !== ''}
       title={isApproved ? `Withdraw approval for ${teacher.FullName}?` : `Reject ${teacher.FullName}?`}
-      footer={
+      footer={({ requestClose }) => (
         <>
-          <Button variant="secondary" onClick={close} disabled={saving}>
+          <Button variant="secondary" onClick={requestClose} disabled={saving}>
             Cancel
           </Button>
           <Button type="submit" form={formId} variant="danger" loading={saving}>
             {isApproved ? 'Withdraw approval' : 'Reject application'}
           </Button>
         </>
-      }
+      )}
     >
       <form id={formId} onSubmit={handleSubmit} noValidate>
         <p className="mb-4 text-text-muted">
